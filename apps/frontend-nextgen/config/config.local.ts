@@ -68,6 +68,7 @@ export default defineConfig({
     '/openapi/v1/collaboration/tasks/bots/*/bbs/**': proxy(gateway, true),
     // 其余任务执行/进度/授权仍可走独立 Task Engine。
     '/openapi/v1/collaboration/tasks': proxy(taskEngine, true),
+    // RSI uses the same authenticated Gateway as every other Bot capability.
     '/openapi': proxy(gateway, true),
     // 本地直连 Task Engine 调试：必须位于通用 collaboration Gateway 路由之前。
     '/api/v1/collaboration/tasks': proxy(taskEngine, true),

@@ -662,7 +662,8 @@ _LOGS_PREFIX = f"{PUBLIC_API_PREFIX}/bots/logs"
 # with no Bot dimension: query 1 -> 2, none 147 -> 156.
 # Team-space deletion adds one user-scoped operation with no Bot dimension:
 # none 156 -> 157.
-_BOT_ID_PLACEMENT = {"path": 226, "query": 2, "none": 157}
+# RSI control adds nine Bot-addressed operations: path 226 -> 235.
+_BOT_ID_PLACEMENT = {"path": 235, "query": 2, "none": 157}
 
 
 
@@ -882,7 +883,8 @@ def test_the_pinned_number_of_operations_take_it():
     # user-scoped, so the merged surface grows 298 -> 308. Context-collab derives
     # its actor from the verified principal and adds no user_id query.
     # Team-space deletion adds one more user-taking operation: 308 -> 309.
-    assert len(taking) == 309
+    # RSI control reuses the same explicit, principal-checked caller: 309 -> 318.
+    assert len(taking) == 318
 
 
 def test_the_exempt_operations_take_none():
