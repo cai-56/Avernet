@@ -52,33 +52,55 @@ impl GroupArtifactStore {
     /// Pin/lease row registered before any object write. Keeps the intended
     /// blob references (via the full request) so reclamation never eats an
     /// object a pending archive will reference.
-    pub(super) async fn register_pin(&self, row: &ArchiveRow, archive_json: &str) -> Result<(), StoreError> {
-        let outcome = self
-            .db
-            .execute(DbStatement::with_params(
-                "INSERT INTO bcs_fsm_task_archives (archive_hash, scope_tenant, \
-                 scope_principal, group_id, sid, tid, round_generation, state, request_digest, \
-                 result_digest, result_key, commit_id, archive_json, measured_bytes, \
-                 updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 0, ?)",
+    pub(super) async fn register_pin(
+        &self,
+        row: &ArchiveRow,
+        archive_json: &str,
+        content_keys: &[String],
+    ) -> Result<(), StoreError> {
+        // The pin row AND its blob references land in ONE transaction, so a
+        // preparing archive always leaves the complete set of content keys a
+        // reclamation sweep must respect. Pin references with identical
+        // content are deduplicated before the write.
+        let mut seen = std::collections::HashSet::new();
+        let mut steps = vec![DbTransactionStep::Execute(DbStatement::with_params(
+            "INSERT INTO bcs_fsm_task_archives (archive_hash, scope_tenant, \
+             scope_principal, group_id, sid, tid, round_generation, state, request_digest, \
+             result_digest, result_key, commit_id, archive_json, measured_bytes, \
+             updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 0, ?)",
+            vec![
+                DbValue::String(row.archive_hash.clone()),
+                DbValue::String(row.scope_tenant.clone()),
+                DbValue::String(row.scope_principal.clone()),
+                DbValue::String(row.group_id.clone()),
+                DbValue::String(row.sid.clone()),
+                DbValue::String(row.tid.clone()),
+                numeric(row.round_generation),
+                DbValue::String(PREPARING.into()),
+                DbValue::String(row.request_digest.clone()),
+                DbValue::String(row.result_digest.clone()),
+                DbValue::String(row.result_key.clone()),
+                DbValue::String(archive_json.to_owned()),
+                numeric(now_millis()),
+            ],
+        ))];
+        for content_key in content_keys {
+            if !seen.insert(content_key.clone()) {
+                continue;
+            }
+            steps.push(DbTransactionStep::Execute(DbStatement::with_params(
+                "INSERT INTO bcs_fsm_task_artifact_pins (archive_hash, content_hash, \
+                 content_key) VALUES (?, ?, ?)",
                 vec![
                     DbValue::String(row.archive_hash.clone()),
-                    DbValue::String(row.scope_tenant.clone()),
-                    DbValue::String(row.scope_principal.clone()),
-                    DbValue::String(row.group_id.clone()),
-                    DbValue::String(row.sid.clone()),
-                    DbValue::String(row.tid.clone()),
-                    numeric(row.round_generation),
-                    DbValue::String(PREPARING.into()),
-                    DbValue::String(row.request_digest.clone()),
-                    DbValue::String(row.result_digest.clone()),
-                    DbValue::String(row.result_key.clone()),
-                    DbValue::String(archive_json.to_owned()),
-                    numeric(now_millis()),
+                    DbValue::String(object_hash(content_key)),
+                    DbValue::String(content_key.clone()),
                 ],
-            ))
-            .await;
-        if outcome.as_ref().is_ok_and(|result| result.affected_rows == 1) {
-            return Ok(());
+            )));
+        }
+        match self.db.transaction(steps).await {
+            Ok(_) => return Ok(()),
+            Err(_) => {}
         }
         // A concurrent same-identity insert resolved first: re-read to
         // reconcile; absence still cannot prove our write failed.

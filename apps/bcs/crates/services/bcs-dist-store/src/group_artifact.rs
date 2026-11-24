@@ -216,19 +216,27 @@ impl TaskArchiveRepo for GroupArtifactStore {
         // Wire projection measured before commit success; saved with the
         // archive (budget version, projection digest, measured size).
         let check = self.validator.measure(&self.budget, &archive)?;
-        // Pin every referenced immutable blob before the first object write.
-        if self.read_row(&row.archive_hash).await?.is_none() {
-            self.register_pin(&row, &archive_json).await?;
-        }
-        // Part blobs resolve idempotently; their references are written in
-        // the finishing transaction below.
+        // Derive every part's content-addressed blob key first: the pin must
+        // register the complete reference set before the first object write.
         let mut part_rows = Vec::with_capacity(archive.artifacts.len());
+        let mut content_keys = Vec::with_capacity(archive.artifacts.len());
         for part in &archive.artifacts {
             let bytes =
                 serde_json::to_vec(&part.part).map_err(|_| invalid("archive_part"))?;
             let reference = part_blob_reference(&bytes);
+            content_keys.push(reference.key.clone());
+            part_rows.push((part, reference.key.clone(), bytes));
+        }
+        // Pin every referenced immutable blob before the first object write.
+        if self.read_row(&row.archive_hash).await?.is_none() {
+            self.register_pin(&row, &archive_json, &content_keys).await?;
+        }
+        // Part blobs resolve idempotently; their references are written in
+        // the finishing transaction below.
+        for (_, _, bytes) in &part_rows {
+            let reference = part_blob_reference(bytes);
             match self
-                .put_object(&reference.key, &reference.digest, &bytes, "")
+                .put_object(&reference.key, &reference.digest, bytes, "")
                 .await?
             {
                 IdempotentWrite::Applied | IdempotentWrite::AlreadyApplied => {}
@@ -236,7 +244,6 @@ impl TaskArchiveRepo for GroupArtifactStore {
                     return Err(invalid("archive_object_conflict"));
                 }
             }
-            part_rows.push((part, reference.key.clone()));
         }
         // The final result record object is written by the SAME transaction
         // when absent; its provenance is the retained completion evidence.
@@ -263,7 +270,7 @@ impl TaskArchiveRepo for GroupArtifactStore {
             ),
             expected_affected_rows: 1,
         }];
-        for (part, content_key) in &part_rows {
+        for (part, content_key, _) in &part_rows {
             steps.push(DbTransactionStep::Execute(DbStatement::with_params(
                 "INSERT INTO bcs_fsm_task_artifacts (tid, artifact_id, archive_hash, \
                  part_order, content_key) VALUES (?, ?, ?, ?, ?)",
@@ -276,6 +283,10 @@ impl TaskArchiveRepo for GroupArtifactStore {
                 ],
             )));
         }
+        steps.push(DbTransactionStep::Execute(DbStatement::with_params(
+            "DELETE FROM bcs_fsm_task_artifact_pins WHERE archive_hash = ?",
+            vec![DbValue::String(row.archive_hash.clone())],
+        )));
         if write_result_object {
             let record_bytes =
                 serde_json::to_vec(&archive.record).map_err(|_| invalid("archive_encoding"))?;
@@ -699,14 +710,22 @@ impl TaskArchiveRepo for GroupArtifactStore {
             ],
         )));
         for content_key in &content_keys {
+            // A blob survives reclamation when ANY live reference remains:
+            // a committed artifact row, or a preparing archive's pin
+            // (its part rows do not exist yet — pins are the only thing that
+            // can protect an unwritten-committed reference).
             steps.push(DbTransactionStep::Execute(DbStatement::with_params(
                 "DELETE FROM bcs_dist_immutable_objects WHERE namespace_hash = ? AND \
                  object_hash = ? AND object_key = ? AND NOT EXISTS \
-                 (SELECT 1 FROM bcs_fsm_task_artifacts WHERE content_key = ?)",
+                 (SELECT 1 FROM bcs_fsm_task_artifacts WHERE content_key = ?) AND \
+                 NOT EXISTS (SELECT 1 FROM bcs_fsm_task_artifact_pins WHERE content_hash = ? \
+                 AND content_key = ?)",
                 vec![
                     DbValue::String(self.namespace_hash.clone()),
                     DbValue::String(object_hash(content_key)),
                     DbValue::String(content_key.clone()),
+                    DbValue::String(content_key.clone()),
+                    DbValue::String(object_hash(content_key)),
                     DbValue::String(content_key.clone()),
                 ],
             )));

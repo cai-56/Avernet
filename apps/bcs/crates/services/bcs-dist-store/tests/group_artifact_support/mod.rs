@@ -1,4 +1,9 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, reason = "contract test support")]
+#![allow(
+    dead_code,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "contract test support shared by several test targets"
+)]
 //! Shared fixture for the per-task archive contract vectors (plan T4).
 //!
 //! Reuses the archive support harness (same DbPlugin, same committed-effect

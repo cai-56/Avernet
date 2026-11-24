@@ -12,7 +12,6 @@ use bcs_service_api::port::repo::distributed::result::PublicProjectionValidator 
 use bcs_service_api::port::repo::distributed::result::TaskArchiveRepo as _;
 use bcs_test_support::contract::distributed::task_archive::task_archive_repo_contract_tests;
 use std::num::NonZeroU64;
-use std::sync::Arc;
 
 #[tokio::test]
 async fn conformance_task_archive_repo() {

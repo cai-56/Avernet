@@ -41,8 +41,9 @@ async fn archive_all_parts_or_none() {
         vec![text_part("intro", 1, "part one"), text_part("table", 2, "part two")],
     );
     let source = f.commit(&archive).await;
-    // Pin = write #1, first part blob = #2; the second part blob write dies.
-    f.inner.db.fail_writes_from(3);
+    // The pin is its own transaction; part blob inserts are the only
+    // executes, so the write #2 fault lands on the second part blob.
+    f.inner.db.fail_writes_from(2);
     assert!(f
         .group
         .archive_final(source.clone(), archive.clone())
@@ -186,8 +187,9 @@ async fn blob_put_then_crash_before_tx() {
         vec![text_part("intro", 1, "blob one"), text_part("table", 2, "blob two")],
     );
     let source = f.commit(&archive).await;
-    // Blobs and the pin land; the finishing transaction dies before applying.
-    f.inner.db.fail_transactions_from(1);
+    // The pin transaction lands, then the finishing transaction dies before
+    // applying: the pin is tx #1, the finisher is tx #2.
+    f.inner.db.fail_transactions_from(2);
     assert!(f
         .group
         .archive_final(source.clone(), archive.clone())
@@ -541,8 +543,9 @@ async fn compacted_proof_survives_hot_expiry() {
     // A-prime: archived pin only — the finishing transaction dies.
     let aprime = task_archive(2, generation(), vec![text_part("ap", 1, "never committed")]);
     let source_aprime = f.commit(&aprime).await;
+    // Pin tx lands, finishing tx dies: arm the second transaction ahead.
     f.inner.db
-        .fail_transactions_from(f.inner.db.transactions() + 1);
+        .fail_transactions_from(f.inner.db.transactions() + 2);
     assert!(f
         .group
         .archive_final(source_aprime, aprime.clone())
@@ -624,8 +627,9 @@ async fn existence_fence_and_distinguished_states_for_authorized_reads() {
     f.group.archive_final(source, expired.clone()).await.unwrap();
     f.group.mark_task_expired(&scope(), &group(), &expired.round.tid).await.unwrap();
     let source = f.commit(&prepared).await;
+    // Pin tx lands, finishing tx dies: arm the second transaction ahead.
     f.inner.db
-        .fail_transactions_from(f.inner.db.transactions() + 1);
+        .fail_transactions_from(f.inner.db.transactions() + 2);
     assert!(f
         .group
         .archive_final(source, prepared.clone())
@@ -790,4 +794,124 @@ async fn terminal_proof_requires_full_field_match() {
             .unwrap(),
         Some(proof)
     );
+}
+
+#[tokio::test]
+async fn reclaim_keeps_blobs_a_preparing_archive_still_references() {
+    let f = GroupFixture::new(small_budget(64 * 1024)).await;
+    // A committed with part blob X.
+    let a = task_archive(
+        1,
+        generation(),
+        vec![text_part("shared", 1, "shared blob text")],
+    );
+    let source_a = f.commit(&a).await;
+    f.group.archive_final(source_a, a.clone()).await.unwrap();
+    // C preparing, sharing blob X by content-addressed dedup.
+    let c = task_archive(
+        2,
+        generation(),
+        vec![
+            text_part("shared", 1, "shared blob text"),
+            text_part("own", 2, "c exclusive text"),
+        ],
+    );
+    let source_c = f.commit(&c).await;
+    // C's pin transaction lands; its finishing transaction dies, so C stays
+    // preparing with a live pin over blob X.
+    f.inner
+        .db
+        .fail_transactions_from(f.inner.db.transactions() + 2);
+    assert!(f
+        .group
+        .archive_final(source_c.clone(), c.clone())
+        .await
+        .is_err());
+    f.inner.db.fail_transactions_from(0);
+    let x_bytes = serde_json::to_vec(&RoundPart::Text {
+        text: "shared blob text".into(),
+    })
+    .unwrap();
+    let x_key = bcs_dist_store::group_artifact::part_blob_reference(&x_bytes).key;
+    assert!(matches!(
+        f.group
+            .get_archived(&grants(true), &scope(), &group(), &c.round.tid)
+            .await
+            .unwrap(),
+        Some(ArchivedTaskView::Preparing(_))
+    ));
+    // A expires and is reclaimed while C is still preparing: blob X must
+    // survive — C's pin references it even though C has no part rows yet.
+    f.group
+        .mark_task_expired(&scope(), &group(), &a.round.tid)
+        .await
+        .unwrap();
+    f.group
+        .reclaim_expired(&scope(), &group(), &a.round.tid)
+        .await
+        .unwrap();
+    assert_eq!(
+        f.inner
+            .db
+            .scalar(&format!(
+                "SELECT COUNT(*) AS c FROM bcs_dist_immutable_objects WHERE object_key = '{}'",
+                x_key
+            ))
+            .await,
+        1,
+        "reclamation must keep blobs a preparing archive still references"
+    );
+    // C recovers into a fully readable committed archive — not a zombie.
+    assert_eq!(
+        f.group
+            .archive_final(source_c, c.clone())
+            .await
+            .unwrap(),
+        SavedArchive::Saved
+    );
+    let parts = f
+        .group
+        .task_artifacts(&grants(true), &scope(), &group(), &[c.round.tid.clone()])
+        .await
+        .unwrap();
+    assert_eq!(parts.len(), 2);
+    assert_eq!(parts[0].1.part, x_part(), );
+    assert_eq!(parts[1].1.part, RoundPart::Text { text: "c exclusive text".into() });
+    assert!(matches!(
+        f.group
+            .get_archived(&grants(true), &scope(), &group(), &a.round.tid)
+            .await
+            .unwrap(),
+        Some(ArchivedTaskView::Expired { .. })
+    ));
+    // Re-reclaiming A resolves cleanly and blob X stays intact for C.
+    assert_eq!(
+        f.group
+            .reclaim_expired(&scope(), &group(), &a.round.tid)
+            .await
+            .unwrap(),
+        IdempotentWrite::AlreadyApplied
+    );
+    assert_eq!(
+        f.inner
+            .db
+            .scalar(&format!(
+                "SELECT COUNT(*) AS c FROM bcs_dist_immutable_objects WHERE object_key = '{}'",
+                x_key
+            ))
+            .await,
+        1
+    );
+    let parts = f
+        .group
+        .task_artifacts(&grants(true), &scope(), &group(), &[c.round.tid.clone()])
+        .await
+        .unwrap();
+    assert_eq!(parts.len(), 2);
+}
+
+fn x_part() -> RoundPart {
+    RoundPart::Text {
+        text: "shared blob text".into(),
+    }
 }

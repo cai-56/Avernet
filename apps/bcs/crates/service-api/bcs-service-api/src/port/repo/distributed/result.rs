@@ -96,6 +96,10 @@ pub trait PublicProjectionValidator: Send + Sync {
 /// mirroring `group_round::GroupRoundGrants`. The store checks it before any
 /// disclosure so expiry or existence of an archive is never revealed to an
 /// unauthorized caller; the denial shape is uniform across all stored states.
+///
+/// Negative capability: `read` authorizes exactly this repository interface.
+/// It does NOT authorize public disclosure — a preparing view handed to a
+/// `read`-granted caller is recovery input, never a publishable projection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ArchiveGrants {
     pub read: bool,
@@ -105,6 +109,13 @@ pub struct ArchiveGrants {
 /// recovery; only a committed archive carries its saved projection check, and
 /// an expired tombstone stays readable after proof and result deletion so the
 /// task can never be silently re-executed.
+///
+/// HARD CONTRACT: the [`ArchivedTaskView::Preparing`] variant exists for
+/// recovery orchestration only (replaying a crashed finalize). Callers
+/// serving public reads (the T8 adapter) MUST NOT project it as task state;
+/// if a caller ever needs a restore-versus-public distinction, a separate
+/// read dimension must be introduced at the T8 seam instead of widening the
+/// meaning of `read` here.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ArchivedTaskView {
     Preparing(TaskFinalArchive),
@@ -137,6 +148,11 @@ pub trait TaskArchiveRepo: Send + Sync {
     /// Read one task's archive by scope/group/Tid. Authorization is checked
     /// before disclosing any archive state; unauthorized reads are uniform
     /// across absent, preparing, committed and expired tasks.
+    ///
+    /// HARD CONTRACT: a returned [`ArchivedTaskView::Preparing`] is for
+    /// recovery orchestration only — callers serving public reads (the T8
+    /// adapter) MUST NOT project it; a separate restore-versus-public read
+    /// dimension belongs at the T8 seam, not here.
     async fn get_archived(
         &self,
         grants: &ArchiveGrants,
