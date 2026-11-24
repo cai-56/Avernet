@@ -1,0 +1,91 @@
+use super::*;
+
+pub struct ListCut { pub rows: Vec<GroupRoundView> }
+impl Prototype {
+    async fn registry(&self) -> Result<(Option<Version>,Vec<Sid>),StoreError> {
+        match self.document("t1-group-registry").await? {
+            None => Ok((None,vec![])),
+            Some((v,value)) => Ok((Some(v),decode(value)?)),
+        }
+    }
+    pub async fn keys(&self) -> Result<Vec<RoundKey>,StoreError> {
+        let (_,sids)=self.registry().await?;
+        let mut result=vec![];
+        for sid in sids {
+            if let Some(e)=self.store.load(&sid).await? {
+                for r in records(&e.checkpoint.runner_state.value)? {
+                    result.push(decode(r["accepted"]["input"]["key"].clone())?);
+                }
+            }
+        }
+        Ok(result)
+    }
+    /// Pre-registration ensures every accepted checkpoint is discoverable without
+    /// hints. Prepared-only entries are harmless and count against finite capacity.
+    pub async fn discover(&self) -> Result<Vec<Sid>,StoreError> {
+        let (_,sids)=self.registry().await?;
+        let mut result=vec![];
+        for sid in sids {
+            if let Some(e)=self.store.load(&sid).await? {
+                if records(&e.checkpoint.runner_state.value)?.iter().any(|r|
+                    r["terminal"].is_null() && r["dispatched"] != true) { result.push(sid); }
+            }
+        }
+        Ok(result)
+    }
+    pub async fn project(&self,sid:&Sid) -> Result<(),StoreError> {
+        let e=self.store.load(sid).await?.ok_or_else(|| error("checkpoint_missing"))?;
+        let projection=json!({"seq":e.checkpoint.commit_seq.0,"state":e.checkpoint.runner_state.value});
+        let key=format!("projection:{}",sid.0);
+        let old=self.document(&key).await?;
+        if let Some((_,v))=&old {
+            if v["seq"].as_u64() > projection["seq"].as_u64() { return Err(dependency("projection_stale")); }
+        }
+        if self.replace(&key,old.map(|(v,_)|v),projection).await? { Ok(()) }
+        else { Err(dependency("projection_conflict")) }
+    }
+    /// Bounded double collect: registry + all checkpoint heads before and after
+    /// projections must match exactly. Otherwise fail closed (no invented total).
+    /// Captured immutable values define this cut, not live page reads. Production
+    /// snapshot materialization/cursor retention is still a T8 implementation.
+    pub async fn list_cut(&self) -> Result<ListCut,StoreError> {
+        self.collect_cut(None).await
+    }
+    pub async fn list_cut_paused(&self,ready:&tokio::sync::Notify,resume:&tokio::sync::Notify)
+        ->Result<ListCut,StoreError> {
+        self.collect_cut(Some((ready,resume))).await
+    }
+    async fn collect_cut(&self,pause:Option<(&tokio::sync::Notify,&tokio::sync::Notify)>)
+        ->Result<ListCut,StoreError> {
+        let (version,sids)=self.registry().await?;
+        let mut heads=vec![];
+        for sid in &sids {
+            heads.push(self.store.load(sid).await?.map(|e|e.checkpoint));
+        }
+        let mut rows=vec![];
+        for (sid,head) in sids.iter().zip(&heads) {
+            let Some(head)=head else { continue };
+            let (_,projection)=self.document(&format!("projection:{}",sid.0)).await?
+                .ok_or_else(||dependency("projection_lag"))?;
+            if projection["seq"] != json!(head.commit_seq.0) || projection["state"] != head.runner_state.value {
+                return Err(dependency("projection_lag"));
+            }
+            for r in records(&projection["state"])? {
+                let accepted:AcceptedRound=decode(r["accepted"].clone())?;
+                let terminal:Option<TerminalProof>=decode(r["terminal"].clone())?;
+                // No fresh Get here: it could mix a later terminal into this cut.
+                rows.push(GroupRoundView { accepted,terminal,result:None });
+            }
+        }
+        if let Some((ready,resume))=pause {
+            ready.notify_one();resume.notified().await;
+        }
+        for (sid,head) in sids.iter().zip(&heads) {
+            if self.store.load(sid).await?.map(|e|e.checkpoint) != *head {
+                return Err(dependency("cut_changed"));
+            }
+        }
+        if self.registry().await?.0 != version { return Err(dependency("registry_changed")); }
+        Ok(ListCut { rows })
+    }
+}
