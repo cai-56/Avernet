@@ -53,7 +53,7 @@ List 首页取得按授权群过滤、按 Tid 唯一的版本化快照，行、t
 - **证据保留：** 原型把已受理请求、规范化引用、终态证明及两项发布许可保留在同一 checkpoint 的轮次记录中，业务 head 推进不移除旧记录；不依赖旧 `resolve_commit` 查询历史。跨 Sid 请求预留绑定完整首次请求、预期 checkpoint head 和 owner；预留本身不授权执行。未决异请求只报依赖未决，不伪报 Accepted/Conflict；CAS 失败后读回区分 Replay/Busy。废弃时先 seal 新 owner 或推进原 head 栅栏，再以精确版本把意图标成 abandoned；禁止直接删键，旧提交即使已读到预留也会被 checkpoint 栅栏拒绝。同请求接管只在原 generation 仍有效时恢复首次依据，不能自动升级至新轮。冷证明转存/压缩尚须在联合版本验证。
 - **外部效果与发布：** 模拟接收端写入前先提交 dispatch_intent；效果已发生但 ack 未提交仍必须等匹配 RoundKey 的停止事实。Get 重新计算归档和 closure 正文摘要。终态 CAS 同时固定事件、稳定 event ID、前驱和快照内容；独立 publisher 只读取权威许可，在自己的 CAS Feed 文档 append，随后发布对应快照，不申请执行 owner、不推进执行 checkpoint。重复发布读回同内容，篡改/越序/未 append 快照均失败。保留引用和许可，不用原型的有限生命周期证明生产 GC。
 - **列表覆盖：** 有界双重读取目录版本和每个 Sid 的 checkpoint head，中间读取对应版本的投影；只有前后目录/head 相同且全部投影追平才生成不可变 cut，否则报可重试依赖错误。每次最多两次目录读、每 Sid 两次 checkpoint 读和一次投影读；原型不做无限等待。S1.2 原型已把该 cut 物化为首页一次的不可变快照，续页只读快照 + 签名游标（绑定主体/群/筛选/排序/cut/末键/有效期），不逐页重跑实时 Get；生产物化索引与到期游标协议仍归 T4/T8（物理 key 见 S1.2 节）。
-- **候选 profile v1：** 入站和公开单帧各 8 MiB，Feed 单事件 128 KiB、单批 256 KiB，分页最多 100 行，快照游标有效期 300 秒。默认历史投影为 0 条，非默认历史最多 100 条且与全部 Part 共同计入公开预算；无法完整编码则拒绝该投影，不静默截断产物。值在合同中明确但尚待真实编码和索引保留验证，不宣称上线默认。
+- **候选 profile v1：** 入站和公开单帧各 8 MiB，Feed 单事件 128 KiB、单批 256 KiB，分页最多 100 行，快照游标有效期 300 秒。默认历史投影为 0 条，非默认历史最多 100 条且与全部 Part 共同计入公开预算；无法完整编码则拒绝该投影，不静默截断产物。值在合同中明确；S1.3 已在原型级完成真实序列化的实际编码验证（B−1/B/B+1，见 S1.3 节），生产编码与索引保留验证仍归 T4/T8，不宣称上线默认。
 - **权限矩阵：** New 要求当前 published+invoke；Replay/Get/List/Subscribe 要求当前 read，撤销发布不剥夺已有读取权；Cancel 要求 read+cancel。订阅在每次输出前重验授权并在撤权通知时关闭；翻页重验，不能用旧 cut 绕过撤权。下游 start/resend/continue 与 query/cancel 继续使用独立节点委托，不从入口 read 推导。
 - **边界：** 原型 sink 是幂等测试接收端，不是 Connector；archive 是测试文档，不是 SQL；append/publish 使用独立 CAS 文档和真实内容许可，但不是 #4245 TaskFeed。正向原型证据不能证明这三条实际链路已经集成。
 
@@ -91,3 +91,17 @@ List 首页取得按授权群过滤、按 Tid 唯一的版本化快照，行、t
 **续页读取有界：** 续页最多 1 次 ACL 读 + 1 次 `snapshot:<cut>` 读，0 次实时 checkpoint/目录/投影重跑；首页继承既有双采集上界（2 目录读、每 Sid 2 checkpoint 读 + 1 投影读）再加 1 ACL 读 + 1 快照 CAS。原型页大小与游标有效期为构造参数（候选 v1 值 100 行 / 300 秒，尚待真实编码和索引保留验证）；快照行数受原型容量上界约束（16 Sid × 每 Sid 16 轮）。到期、版本清理、撤权、篡改、跨主体续页均明确拒绝；投影落后或并发提交时按既有可重试依赖错误失败闭，不做无限等待，不返回过时 total。
 
 排序证据边界：`(status_updated_at DESC, tid ASC)` 的排序/末键语义在模型内以 commit 序号通道证明（含同值 tiebreak、跨页不重不漏、total 不变、热转冷/新增/状态更新交错冻结）；真实时间戳列物化索引与 HTTP 协议属 T4/T8。
+
+### S1.3 完整编码预算与失败收尾原型（尚非生产冻结）
+
+本节记录 S1.3 在测试级原型（`bcs-dist-store/tests/group_round_support/encoding.rs` + `group_round_encoding.rs`，service-api `group_round_vectors.rs` / `group_round_contract.rs` 正向向量）上实际验证的编码预算语义；候选 profile 数值本身仍由 S1.5 统一登记冻结，本节不改变其状态。生产边界归 T4/T6/T7/T8。
+
+**实际编码（非裸字节）语义：** 所有预算都以 serde_json 真实序列化字节数计——外壳、JSON 转义、历史、摘要引用与解引用内容一并计入，B−1/B/B+1 通过精确求解填充字节命中精确编码位置（入站 4096/B、事件批量 512/2048/1024、公开帧 2048 与候选 8 MiB 各测过三点；8 MiB 与 128 KiB 事件量级证明与显式小预算同一定律成立）。转义样本证明同字符数 '"' 内容比 'x' 多一倍字节且在边界处被正确拒绝。入站 9 MiB 中间产物以流式 `ChunkSource` 检测：读到 `PHASE_ONE_MAX_INPUT_PAYLOAD_BYTES`(8 MiB)+1 即停，超大对象从不完整载入；测试通过 `RoundBudgetProfile::v1()` 与真实常量做等值钉（inbound = 8 MiB 常量，event/batch = 128/256 KiB）。
+
+**三层有序 artifacts 贯穿与还原：** 同一组有序 Part（含转义样本与数据 part）入站完整解引用编码可解、内部 Feed 事件内联承载、公开 Get 帧（外壳+parts+history 投影+deref 结果）与 SSE 快照按同一 digest 还原一致。默认历史投影 0 条、非默认 ≤ 100 条且计入公开帧预算，编不下则整体拒绝该投影（`projection_frame_budget`），不截断产物。
+
+**超内联预算 → digest 引用与 pin：** 事件（#4245 形态 `{"key","id","kind","result"}` 字节级预算）装不下时改用带 digest 的归档引用事件；引用/批/快照外壳都必须各自通过校验，否则不提交成功 → 有界失败收尾（B+1 的帧与批外壳场景均验证绝不公开 Completed）。带 digest 引用的发布物证在 append+publish 完成前 pin：过期清理在该窗口内拒绝物理删除（`archive_pinned`），义务完成后释放。内容损坏 → Get/SSE 有界读取错误（digest 不符），内部 feed 仍可写可读（内部事件能写 ≠ 公开帧能完整还原）；重传修复、blob 丢失（引用缺失 → `archive_missing` 依赖错误）、重归档恢复三条路径均已覆盖。
+
+**超大中间结果完整屏障：** attempt 级派发/停止事实文档（`sink/stopped:<tid>#<attempt>`，身份 = encode(key)+attempt，独立持久化、身份核验、拒绝静默覆盖）；统一停止屏障要求每个已派发 attempt 都有核验过的停止事实（未记 attempt 的旧式整轮派发仍核对整轮 `stopped:<tid>`）。失败收尾经同一屏障提交有界、稳定 ID 的失败事件（无 artifact 事件），失败记录只含有界 reason（≤1 KiB），超限字节既不是停止证明也不进入产物；结果读取失败不伪造停止；兄弟未停阻止整轮终态（下一轮受理保持 Busy）；失败记录经正常证明路径读回，不落入损坏隔离；超限结果的所有下游派发被拒、交付效果为空。几 KB 候选最终产物不能豁免大中间结果（正向向量钉）。
+
+这些仍是模型级证据：#4245 task_feed 的真实 append/publish 实现与引用转存归 T4/T7，Worker IO 限长与入站解引用归 T6/T7，公开 HTTP/SSE 协议与游标密钥归 T8。
