@@ -47,8 +47,10 @@ const GROUP: &str = "group";
 /// Prototype-only HMAC key. Production key management is out of this layer.
 const CURSOR_TEST_KEY: &[u8] = b"t1-prototype-cursor-test-key";
 
-/// Prototype page-size / cursor-TTL knobs. Tests override both for boundary
-/// scenarios; defaults carry the candidate v1 values above.
+/// Prototype page-size / cursor-TTL knobs. `page_size` must be 1..=100
+/// (candidate v1 "分页最多 100 行" enforced as a cap in `list_page`);
+/// TTL is overridable for expiry boundary scenarios. These are prototype
+/// test values, not production defaults.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PageProfile {
     pub page_size: usize,
@@ -239,7 +241,11 @@ impl Prototype {
     pub async fn list_page(&self, requester: &TaskScope, profile: &PageProfile,
         filter: &ListFilter) -> Result<Page, StoreError>
     {
-        if profile.page_size == 0 { return Err(error("page_size")); }
+        // 分页最多 100 行 is a maximum, not a default: the candidate cap is
+        // enforced here, so a page can never exceed the documented bound.
+        if profile.page_size == 0 || profile.page_size > CANDIDATE_PAGE_SIZE {
+            return Err(error("page_size"));
+        }
         // Current read permission gates the new query.
         self.check_read(requester, GROUP).await?;
         // Bounded dual-collect: projection lag or concurrent commit surface as

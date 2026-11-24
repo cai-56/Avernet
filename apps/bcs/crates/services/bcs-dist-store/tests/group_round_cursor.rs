@@ -11,8 +11,8 @@
 #[path = "group_round_support/mod.rs"]
 mod support;
 use support::*;
-use support::pagination::{CursorClaims, ListFilter, Page, PageProfile,
-    parse_cursor_claims, reissue_token_with_mac};
+use support::pagination::{CANDIDATE_PAGE_SIZE, CursorClaims, ListFilter, Page,
+    PageProfile, parse_cursor_claims, reissue_token_with_mac};
 use bcs_dist_model::*;
 use bcs_service_api::port::repo::distributed::common::StoreError;
 use bcs_service_api::port::repo::distributed::group_round::*;
@@ -314,6 +314,22 @@ async fn page_profile_must_request_a_positive_page_size() {
     landscape(&p, &[1], &[]).await;
     let profile = PageProfile { page_size: 0, ..PageProfile::default() };
     match p.list_page(&reader(), &profile, &ListFilter::All).await {
+        Err(StoreError::Invalid { code }) => assert_eq!(code, "page_size"),
+        other => panic!("expected page-size rejection, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn page_profile_cannot_exceed_the_candidate_hundred_row_page_cap() {
+    let p = Prototype::new().await;
+    landscape(&p, &[1], &[]).await;
+    // "分页最多 100 行" is a maximum, not a default: at the cap is accepted...
+    let at_cap = PageProfile { page_size: CANDIDATE_PAGE_SIZE, ..PageProfile::default() };
+    let page = p.list_page(&reader(), &at_cap, &ListFilter::All).await.unwrap();
+    assert_eq!(page.total, 1);
+    // ...and one above the cap is rejected with the same page-size error.
+    let over_cap = PageProfile { page_size: CANDIDATE_PAGE_SIZE + 1, ..PageProfile::default() };
+    match p.list_page(&reader(), &over_cap, &ListFilter::All).await {
         Err(StoreError::Invalid { code }) => assert_eq!(code, "page_size"),
         other => panic!("expected page-size rejection, got {other:?}"),
     }
