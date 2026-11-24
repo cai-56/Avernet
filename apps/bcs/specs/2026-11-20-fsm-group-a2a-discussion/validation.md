@@ -90,3 +90,43 @@
 本次保留可独立验证的候选类型和原型，未为了消除反例而改造生产 SessionStore、导入整个未合入 PR 或执行 T2/T7。T1 因原型未通过不能标完成；D0 保持未冻结。下一步仍是 T1 的物理协议闭环，而不是宣布所有后续实施已放行。
 
 访问成本方面，测试 Model 没有真实 DB 往返；不能从两写者/两 Sid 实验推断吞吐。后续方案须明确每批上限、竞争重试、发现目录扫描和冷证明读写成本，不扫描无界历史。恢复执行时复用已有 Cargo target，不清共享缓存，编译并发与测试线程均限制为 1。资源监测每 15 秒采样，观测到的最低可用内存约 11.5 GiB、最低磁盘余量约 35.9 GiB，未触发 2 GiB/20 GiB 告警阈值；采样结果不代表精确峰值。
+
+## 第四轮（S1.4）：联合版本固定与合同映射验证
+
+### 联合版本 pin（实际合入版本重验）
+
+| 命令 | 结果 |
+| --- | --- |
+| `gh pr view 4245 --repo inclusionAI/Avernet --json number,title,mergeCommit,state,mergedAt,headRefOid` | `MERGED`，标题 `feat(bcs): connect Gateway to recoverable Worker runtime`，head `6defec198ac766b92a0fc68c6d097010d0e43963`，mergedAt `2026-11-24T09:01:25Z`，dev 侧提交 `64a7afe3c64f88792d7f44b5f695da2ad0d865ae`。plan 原文的 c7187edcc9"在审"状态已被超越，本节按其实物重验 |
+| `git log --oneline -5 origin/dev`（于仓库根） | `d806668442 fix(bcs): forward catalog label normalization through the metrics wrapper (#4338)` 为当前 dev tip；本分支已 rebase 于其上 |
+| 实体存在性（矩阵行基础） | `ls`(及直接编译通过)证实 `crates/services/bcs-dist-store/src/archive/sql.rs`、`src/admission.rs`（worker crates）、`src/processor/{decision,transitions,effects,prepare,drive,lifecycle}.rs`、`src/task_feed/{storage,append,publish,terminal,follow,reader,retention}.rs`、`src/inbox/{producer,validation}.rs` 均在 dev 合入后的工作树 |
+
+### 矩阵核对命令（git log/grep 粒度）
+
+| 命令 | 结果 |
+| --- | --- |
+| `git log origin/dev --format='%h %s' -- crates/services/bcs-dist-store/src/archive/sql.rs`（于 `apps/bcs`） | 起始提交 `18a6301926 feat(bcs): persist immutable distributed results and blobs`（2026-11-19） |
+| `git log origin/dev --format='%h %s' -- crates/services/bcs-dist-store/src/task_feed/storage.rs` | 起始 `c6f7b45e62 feat(bcs): implement committed task feed and logical retention` |
+| `git log origin/dev --format='%h %s' -- crates/services/bcs-dist-store/src/inbox/validation.rs` | 起始 `6a1c847d50 feat(bcs): add reliable inbox admission and bounded recovery` |
+| `grep -n "PHASE_ONE_MAX_INPUT_PAYLOAD_BYTES" crates/contracts/bcs-dist-model/src/input.rs` | 行 68 处定义 8\*1024\*1024，与 `RoundBudgetProfile::v1().inbound_bytes` 等值（S1.3 已钉） |
+| `grep -n "MAX_EVENT_BYTES" crates/services/bcs-dist-store/src/task_feed/storage.rs` | 行 4：128\*1024；批 256 KiB 见 `task_feed/append.rs:12,17` |
+| `grep -rn "admit_connector" crates/` | 定义于 service-api `port/repo/distributed/inbox.rs:54`、实现在 `bcs-dist-store/src/inbox/producer.rs:285`、消费者 `bcs-dist-connector/src/report.rs:102` 与其 lifecycle/recovery 测试 |
+| `grep -rn "RunnerInput::" crates/ --include="*.rs"` | 8.0.0 全部消费者：processor `prepare.rs`（构造，不穷尽匹配）/`risk.rs`（序列化进 attempt 摘要）、test-support 契约 harness `services.rs`（透传）、`bcs-dist-test-runner/src/lib.rs`（if-let 非穷尽）、worker 测试集（let-else/if-let/`other =>`），无一需要为 `GroupStart` 加匹配臂；唯一显式 `GroupStart` 臂在 `bcs-service-api/tests/group_round_contract.rs`（本分支新增测试，非生产消费者） |
+
+### 可运行合同兼容测试
+
+新增 `bcs-dist-store` 集成测试目标 `tests/group_round_joint_mapping.rs`（716 行；选择 dist-store 而非 test-support 契约层的原因：它要把 CoordinationStore、StoreTaskFeed、StoreInboxProducer、DbArchiveStore(SQLite) 等真实关节装进同一 KeyLayout/存储命名空间，属单 crate 集成装配；test-support 契约层是跨 provider 复用的 port conformance，不适配跨关节链路）。两层夹具不用 S1.1 的原型 Model 文档（不复用 `group_round_support`），只用测试 Model 作底层插件。
+
+| 命令 | 结果 |
+| --- | --- |
+| `CARGO_PROFILE_DEV_DEBUG=line-tables-only CARGO_BUILD_JOBS=12 cargo test -p bcs-dist-store --test group_round_joint_mapping -- --test-threads=1` | **2 passed, 0 failed**。`joint_admit_terminal_feed_readback_survives_head_advance_and_takeover`：真实 Inbox 受理引导（spec+initial task）→ `acquire` → 受理 CAS（积极者 `Committed`，同 head 异 id → `CommitSeqConflict`，同 id 异内容 → `ContentConflict`）→ `AwaitingResult`+SaveResult CAS → `Done`+Append/Publish 双许可单次 CAS → 真实 feed 先 publish 拒绝（`snapshot_append_incomplete`）→ append `Appended`/重放 `AlreadyApplied` → publish `Published`/重放 `AlreadyApplied` → `resolve_commit` 丢回包读回 → `restore`/`get_final` 无 head 读回 → 下一轮同源立即受理（无第二次解锁）→ 换代接管：已应用许可经 Completion 跨 head/跨 owner 重放 `AlreadyApplied`，后继 `acquire` seal 之后旧 owner 迟到写 `Fenced` → 轮 2 提交成功（`preserve_frozen_results` 强制保留 A 的冻结终态）→ **断言缺口**：head 推进后从未应用的 CommittedBatch 许可被 `EffectVerifier` 拒绝（`unproven_effect`），已应用者仍可重放。`gettask_final_without_remote_event_id_reaches_the_real_inbox_once`：真实 `admit_connector` 接收 `remote_event_id: None` 的 GetTask Final（身份 `key_input_id(key_digest)`，state=completed）→ `Accepted` → 换 holder 异字节重报 `Duplicate` → 真实 inbox 流恰好 1 条键事件 → 同 key 异 state `ContentConflict` |
+| `CARGO_PROFILE_DEV_DEBUG=line-tables-only CARGO_BUILD_JOBS=12 cargo test -p bcs-dist-store -p bcs-dist-model -p bcs-service-api -p bcs-test-support` | **729 passed、0 failed、1 既有 ignored doctest**（727 基线 + 2 项 S1.4 新增；此前 4 crate 上的 S1.1～S1.3 全绿套件保持绿） |
+| `CARGO_PROFILE_DEV_DEBUG=line-tables-only CARGO_BUILD_JOBS=12 cargo check --workspace --all-targets` | **exit 0**，`Finished dev profile in 1m 11s`——Service API 8.0.0（含 `RunnerInput::GroupStart` 破坏性穷尽加法）的工作区级消费者兼容证明 |
+
+**TDD 说明（无独立 RED 阶段）：** 映射目标均为已合入的生产原语，无生产代码变更可供先 RED；两项测试自合同映射表直接写出。首轮执行中两处断言因真实合同分类被修正后通过——同 head 竞争 CAS 的输家按提交 id 区分（先误写 `CommitSeqConflict`，学得同 id 异内容是 `ContentConflict` 且回包语义）；旧 owner 迟到写在 seal 前仍 `Committed`（学得 fence 生效于 `acquire`）。这两次修正本身即合同级映射证据。
+
+**判定：** 映射成立，无未解决接口冲突；两处缺口（closure 证据按 Tid 物化、从未应用 Feed 许可跨 checkpoint）已在 contract-decisions.md 的 S1.4 节登记并指派 T4/T7——不是映射失败，是其本来就归后续生产阶段的合同缝。未运行真实 Connector 端 `rules.rs`→report 全链归 T6；跨进程 provider/联合角色归 P/T9。
+
+### 磁盘记录
+
+s14 期间 `/home` 曾降至 0.8 GiB 可用（工作区 target 累积的无关测试可执行文件 ~45 GiB）。`cargo sweep --time 3` 可清部分过小（全部产物当日复用）；按"测试可执行文件可按需重链、编译对象保留"的原则，移除了与四个受影响 crate 无关的 >50 MiB 陈旧测试可执行文件，释放后 df 显示 46 GiB 可用；后续所有 cargo 命令照常复用既有 target，未执行 `cargo clean` 或删除编译对象缓存。
