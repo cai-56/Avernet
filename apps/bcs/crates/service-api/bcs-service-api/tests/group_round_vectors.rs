@@ -23,3 +23,15 @@ fn projection_profile_rejects_unsupported_page_and_history_shapes() {
     assert!(b.validate_projection(1,101).is_err());
     assert!(b.validate_projection(0,0).is_err());
 }
+
+/// The candidate profile must pin the declared reference constants exactly:
+/// Worker inbound boundary is the merged #4245 phase-one payload capacity and
+/// the internal feed caps keep the production #4245 magnitudes.
+#[test]
+fn profile_v1_pins_the_merged_phase_one_and_feed_constants() {
+    let b = RoundBudgetProfile::v1();
+    assert_eq!(b.inbound_bytes, PHASE_ONE_MAX_INPUT_PAYLOAD_BYTES);
+    assert_eq!(b.feed_event_bytes, 128 * 1024);
+    assert_eq!(b.feed_batch_bytes, 256 * 1024);
+    assert!(b.max_page_rows <= 100);
+}

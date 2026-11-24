@@ -1,25 +1,42 @@
 //! Independent publication using immutable permission in the authoritative
 //! checkpoint. Effects use their own CAS document; publishing never seals or
-//! advances the execution checkpoint. References remain retained in this prototype.
+//! advances the execution checkpoint. Digest-referenced artifacts stay pinned
+//! until append+publish complete (retention pin gate lives in `encoding`).
 use super::*;
+use super::encoding::{WireBudgets, artifact_event, artifact_ref_event, encoded_len, terminal_event};
 use super::lifecycle::digest;
 
-pub(super) fn permission(key:&RoundKey, proof:&TerminalProof, result:Value,
-    previous:Option<Value>)->Result<Value,StoreError> {
-    let events=json!([
-        {"key":key,"id":[proof.commit_seq.0,1],"kind":"artifact","result":result},
-        {"key":key,"id":[proof.commit_seq.0,2],"kind":"terminal","status":"completed"}
-    ]);
-    let snapshot=json!({"key":key,"result":result,"status":"completed",
-        "source_commit":proof.commit_seq.0,"snapshot_event_id":[proof.commit_seq.0,2]});
-    // T1 prototype tests small inline results. Reject before Completed when
-    // internal encodings exceed the profile; no silent truncation/ref shortcut.
-    for event in events.as_array().unwrap() {
-        if serde_json::to_vec(event).unwrap().len()>128*1024 { return Err(error("feed_event_budget")); }
-    }
-    if serde_json::to_vec(&events).unwrap().len()>256*1024 { return Err(error("feed_batch_budget")); }
+/// Build a publication permission under explicit wire budgets. Over-budget
+/// inline artifacts switch to digest-reference events (reference shells must
+/// themselves pass their budgets); the batch and snapshot shells must also
+/// pass or the caller gets no permission — no silent truncation, and never a
+/// `Completed` commit on an unencodable publication.
+pub(super) fn permission(key:&RoundKey, proof:&TerminalProof,
+    artifact:Option<(&Value,&BlobRef)>, status:&str, reason:Option<&str>,
+    record_ref:&BlobRef, previous:Option<Value>, budgets:&WireBudgets
+)->Result<Value,StoreError> {
+    let seq=proof.commit_seq.0;
+    let mut events:Vec<Value>=vec![];
+    let snapshot_result=match artifact {
+        Some((value,store)) => {
+            let inline=artifact_event(key,seq,value);
+            if encoded_len(&inline)? > budgets.event_bytes {
+                events.push(artifact_ref_event(key,seq,store));
+                json!({"key":store.key,"digest":store.digest.0})
+            } else { events.push(inline); value.clone() }
+        }
+        None => json!(record_ref),   // 失败收尾: 快照指向有界失败记录本身
+    };
+    let terminal=terminal_event(key,seq,status,reason);
+    if encoded_len(&terminal)? > budgets.event_bytes { return Err(dependency("feed_event_budget")); }
+    events.push(terminal);
+    if encoded_len(&events)? > budgets.batch_bytes { return Err(dependency("feed_batch_budget")); }
+    let mut snapshot=json!({"key":key,"result":snapshot_result,"status":status,
+        "source_commit":seq,"snapshot_event_id":[seq,2]});
+    if let Some(reason)=reason { snapshot["reason"]=json!(reason); }
+    if encoded_len(&snapshot)? > budgets.snapshot_bytes { return Err(dependency("snapshot_budget")); }
     let value=json!({"key":key,"commit_id":proof.commit_id,"source_commit":proof.commit_seq,
-        "previous":previous,"events_digest":digest(&events)?,"snapshot_digest":digest(&snapshot)?,
+        "previous":previous,"events_digest":digest(&json!(events))?,"snapshot_digest":digest(&snapshot)?,
         "events":events,"snapshot":snapshot});
     Ok(value)
 }

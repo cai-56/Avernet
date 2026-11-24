@@ -15,6 +15,9 @@
 //! | 冷证明 | `cold:<tid>` 文档 + checkpoint `state["cold"]` 索引 `{tid,digest}` | seal 后的 owner 先转存 | create-if-absent + 读回相符后才允许 checkpoint CAS 压缩热证据; 读回每次重算摘要 |
 //! | 归档结果/closure | `archive:<tid>` / `closure:<tid>` | 模拟接收端 / finish 时的 owner | create-if-absent, 内容摘要读回核对 |
 //! | 派发效果/停止事实 | `sink:<tid>` / `stopped:<tid>` | 模拟接收端 | create-if-absent, 精确内容 |
+//! | attempt 效果/停止事实 | `sink:<tid>#<attempt>` / `stopped:<tid>#<attempt>` | 模拟接收端 | create-if-absent, 身份=encode(key)+attempt; 终态屏障要求每个 attempt 独立核验 |
+//! | 失败收尾记录 | `failure:<tid>` | 收尾 Worker (经停止屏障) | create-if-absent, 只含有界 reason, 绝不含超限字节 |
+//! | 历史快照 Blob | `t1-history*` | 受理 Worker / 测试夹具 | create-if-absent, 内容寻址, 摘要在 `history_cut` 引用中核验 |
 //! | Feed 许可与效果 | checkpoint 记录 `feed_permission` → `feed:<sid>` / `feed-snapshot:<tid>` | 独立 publisher 凭 checkpoint 许可 | 许可随终态 CAS 固定; 效果文档独立 CAS, 不需要执行权 |
 //! | 列表投影 | `projection:<sid>` | 列表采集器 | 单调 `seq` CAS, cut 时必须追平 |
 //! | 列表快照/游标 | 首页一次性物化 `snapshot:<cut>`, 续页只读该文档 | 列表采集器 (create-if-absent) / 保留释放走版本删 | 续页不重跑实时采集; 释放或过期即明确拒绝, 不静默回退实时视图 |
@@ -30,6 +33,10 @@ mod listing;
 /// Pagination/cursor extensions are `pub` so test targets can name their
 /// types directly (`support::pagination::{...}`); sibling supports stay `mod`.
 pub mod pagination;
+/// S1.3 actual-encoding budget fixtures: `pub` because test targets calibrate
+/// exact encoded byte positions (B−1/B/B+1) with the same builders the
+/// prototype itself uses for inbound, feed and public frames.
+pub mod encoding;
 mod reservation;
 mod retention;
 use async_trait::async_trait;
@@ -128,6 +135,13 @@ fn runner(checkpoint: &Checkpoint) -> Result<&Value, StoreError> {
 fn expected_scope() -> TaskScope {
     TaskScope { tenant: TenantId("tenant".into()), principal: PrincipalId("caller".into()) }
 }
+/// Immutable default history blob behind every fixture round's `history_cut`;
+/// seeded at construction and digest-verified on every dereference. Tests pin
+/// additional (e.g. non-empty) history blobs via `encoding::pin_history`.
+pub fn history_blobref() -> BlobRef {
+    let empty = json!({"entries": []});
+    BlobRef { key: "t1-history".into(), digest: lifecycle::digest(&empty).expect("hash") }
+}
 pub fn request(session: &str, message: &str, generation: u64) -> GroupStartRequest {
     AcceptedRound {
         input: RoundInput { schema_version: RoundSchemaVersion::V1,
@@ -137,7 +151,7 @@ pub fn request(session: &str, message: &str, generation: u64) -> GroupStartReque
                 generation: generation.try_into().unwrap() },
             ordered_parts: vec![RoundPart::Text { text: message.into() }],
             workflow_ref: WorkflowRef { definition_id: "flow".into(), revision: "1".into(), digest: Digest("wf".into()) },
-            history_cut: BlobRef { key: "empty-history".into(), digest: Digest("empty".into()) },
+            history_cut: history_blobref(),
             execution_deadline: TimestampMillis(100_000) },
         request_id: RequestId(message.into()), request_digest: Digest(format!("digest-{message}")),
         normalization_ref: BlobRef { key: "norm-v1".into(), digest: Digest("norm-digest".into()) },
@@ -169,6 +183,12 @@ impl Prototype {
         // Seed the default List read permission for the fixture principal so
         // unauthorized access is the explicit, observable outcome of a revoke.
         prototype.grant_read(&expected_scope().principal.0).await.unwrap();
+        // Seed the default (empty) history blob so every round's `history_cut`
+        // is a real, digest-verified dereference rather than a dangling ref.
+        if prototype.document("t1-history").await.unwrap().is_none() {
+            prototype.model.create_document("t1-history", &json!({"entries": []}))
+                .await.map_err(|_| dependency("history_seed")).expect("seed history");
+        }
         prototype
     }
     pub async fn takeover(&self) -> Self {

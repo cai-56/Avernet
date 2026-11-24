@@ -132,6 +132,13 @@ impl Prototype {
             Some(_) => return Err(dependency("tombstone_missing")),
             None => return Err(dependency("request_missing")),
         }
+        // 大产物引用 pin: 带 digest 引用的发布物证在 append+publish 完成
+        // 前保持 pin, 过期清理拒绝物理删除 (无依据不解锁)。
+        let permit = self.feed_permission(key).await?;
+        if encoding::permission_has_digest_refs(&permit)
+            && !self.publication_complete(key, &permit).await? {
+            return Err(dependency("archive_pinned"));
+        }
         cold_list_mut(&mut state)?.retain(|e| e["tid"] != key.tid.0);
         records_mut(&mut state)?.retain(|r| r["accepted"]["input"]["key"] != encoded_key);
         self.commit(a, state, "expire-cleanup").await?;

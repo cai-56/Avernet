@@ -39,6 +39,16 @@ impl Read for Counting {
         let n=self.inner.read(buf)?; self.read+=n; Ok(n)
     }
 }
+/// Chunked response stream: yields at most `avail` total bytes. The oversized
+/// intermediate is never fully materialized before the bounded read stops.
+struct Endless { avail: usize, read: usize }
+impl Read for Endless {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = buf.len().min(self.avail);
+        if n > 0 { buf[..n].fill(b'x'); self.avail -= n; self.read += n; }
+        Ok(n)
+    }
+}
 #[test]
 fn oversized_intermediate_result_is_bounded_failure() {
     let budget = RoundBudgetProfile::v1();
@@ -47,6 +57,25 @@ fn oversized_intermediate_result_is_bounded_failure() {
     assert_eq!(input.read, budget.inbound_bytes + 1);
     // A small candidate final output cannot excuse the oversized intermediate.
     assert!(read_round_payload(&mut Cursor::new(vec![b'y';1024]), budget.public_frame_bytes).is_ok());
+}
+
+/// 入站 B−1/B/B+1 at the merged phase-one constant: 9 MiB intermediate
+/// rejects at exactly 8 MiB+1 read; the boundary accepts B−1 and B whole and
+/// stops the stream at B+1 without loading any oversized object.
+#[test]
+fn inbound_boundary_b_minus_1_b_b_plus_1_at_fixed_phase_one_constant() {
+    let boundary = PHASE_ONE_MAX_INPUT_PAYLOAD_BYTES;
+    for (avail, fits) in [(boundary - 1, true), (boundary, true), (boundary + 1, false)] {
+        let mut source = Endless { avail, read: 0 };
+        match read_round_payload(&mut source, boundary) {
+            Ok(bytes) => {
+                assert!(fits, "avail {avail} must not fit");
+                assert_eq!(bytes.len(), avail);
+            }
+            Err(_) => assert!(!fits, "avail {avail} must fit"),
+        }
+        assert_eq!(source.read, if fits { avail } else { boundary + 1 });
+    }
 }
 #[test]
 fn inbound_boundary_does_not_silently_truncate() {
