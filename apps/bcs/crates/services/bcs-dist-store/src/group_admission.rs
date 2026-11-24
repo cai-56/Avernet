@@ -148,6 +148,23 @@ pub(crate) async fn probe_strict_staging(
         .unwrap_or(false))
 }
 
+/// Stable strict-round inbox identity: the same message key always repairs
+/// the same staged record, retries across connections included. Public for
+/// adapter tooling and conformance probes that must locate one round's
+/// durable admission record without re-deriving the digest algorithm.
+pub fn strict_round_input_id(request: &AcceptedRound) -> Result<InputId, StoreError> {
+    let key = &request.input.key;
+    let digest = crate::identity::digest_fields(&[
+        b"group_input:v1",
+        key.scope.tenant.0.as_bytes(),
+        key.scope.principal.0.as_bytes(),
+        key.group.0.as_bytes(),
+        request.request_id.0.as_bytes(),
+        request.request_digest.0.as_bytes(),
+    ]);
+    Ok(InputId(format!("ga:{}", crate::identity::hex_of(&digest))))
+}
+
 /// Request intent row: the unique durable binding of a message key to its
 /// original normalization. `abandoned` rows keep fence evidence and are only
 /// re-bound by the same request identity; `expired` tombstones answer Expired.
@@ -361,17 +378,26 @@ impl StoreGroupRoundAdmission {
             .await
     }
 
+    /// Forfeit this round's staged claim after a lost acceptance CAS: the
+    /// admission record is durably fenced and its schedule slot freed, so a
+    /// duel loser never keeps a resident slot (each duel would otherwise
+    /// permanently burn one of the session's bounded slots).
+    async fn abandon_start(&self, request: &AcceptedRound) -> Result<(), StoreError> {
+        let inbox = self.inbox_request(request)?;
+        self.producer
+            .abandon_strict_start(
+                inbox,
+                StrictRound {
+                    request_id: request.request_id.0.clone(),
+                    generation: request.input.key.generation.get(),
+                },
+            )
+            .await
+    }
+
     fn inbox_request(&self, request: &AcceptedRound) -> Result<AdmitRequest, StoreError> {
         let key = &request.input.key;
-        let digest = crate::identity::digest_fields(&[
-            b"group_input:v1",
-            key.scope.tenant.0.as_bytes(),
-            key.scope.principal.0.as_bytes(),
-            key.group.0.as_bytes(),
-            request.request_id.0.as_bytes(),
-            request.request_digest.0.as_bytes(),
-        ]);
-        let input_id = format!("ga:{}", crate::identity::hex_of(&digest));
+        let input_id = strict_round_input_id(request)?;
         let payload = serde_json::to_value(request).map_err(|_| invalid("group_round_encoding"))?;
         let now = self.clock.now();
         Ok(AdmitRequest {
@@ -380,7 +406,7 @@ impl StoreGroupRoundAdmission {
                 schema_version: 1,
                 sid: key.sid.clone(),
                 tid: key.tid.clone(),
-                input_id: InputId(input_id),
+                input_id,
                 business_digest: request.request_digest.clone(),
                 body: InputBody::User {
                     payload: Payload::Inline(payload),
@@ -560,6 +586,7 @@ impl StoreGroupRoundAdmission {
                     });
                 }
                 self.abandon(&row_key).await?;
+                self.abandon_start(request).await?;
                 if license.generation.get() >= request.input.key.generation.get() {
                     return Ok(Admission::Busy);
                 }

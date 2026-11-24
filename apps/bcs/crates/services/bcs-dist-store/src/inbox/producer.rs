@@ -328,6 +328,80 @@ pub(super) enum AdmissionResult {
 }
 
 impl StoreInboxProducer {
+    /// Zero-write fence for resumed generic entries: a session that became
+    /// strictly claimed (a staged strict slot, or a committed strict license)
+    /// never resumes a stranded generic admission record. Two bounded reads
+    /// in the worst case; decided records never reach this fence.
+    async fn fence_strict_claim(&self, sid: &Sid) -> Result<(), StoreError> {
+        let claimed = if self.schedule(sid).await?.1.slots.values().any(|slot| slot.strict) {
+            true
+        } else {
+            crate::group_admission::probe_strict_license(
+                &self.inner.documents,
+                &self.inner.layout,
+                sid,
+            )
+            .await?
+            .is_some()
+        };
+        if claimed {
+            return Err(StoreError::NotApplied {
+                code: "strict_claim_source".into(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Forfeit a CAS-losing strict round's staged claim. The record is fenced
+    /// with a durable rejection (it can never again resume into a Start feed
+    /// entry or decision) and its schedule slot is freed, so a duel loser
+    /// leaves no resident claim and never burns the per-session slot budget.
+    /// Idempotent; delivered or already-fenced records are left untouched.
+    pub async fn abandon_strict_start(
+        &self,
+        request: AdmitRequest,
+        round: StrictRound,
+    ) -> Result<(), StoreError> {
+        let key = self
+            .inner
+            .layout
+            .admission(&request.scope, &request.input.input_id)?;
+        let op = request.input.input_id.0.clone();
+        let mut budget = EqBudget::new();
+        loop {
+            budget.attempt(&op).await?;
+            let (v, mut record) = budget
+                .io(&op, self.admission_record(&key))
+                .await?
+                .ok_or_else(|| invalid("admission_missing"))?;
+            if record.decision.is_some() {
+                return Ok(());
+            }
+            // Identity is scoped by the admission key (scope + input id);
+            // sid/tid/round re-check the stored record against this round.
+            // The business digest is deliberately not compared here: `prepare`
+            // recomputes it from the stored wire, and the abandonment path
+            // passes the caller's digest-bearing request straight through.
+            let same = record.strict.as_ref() == Some(&round)
+                && record.request.input.sid == request.input.sid
+                && record.request.input.tid == request.input.tid;
+            if !same {
+                return Ok(());
+            }
+            record.decision = Some(Decision::Rejected);
+            let op2 = op.clone();
+            match budget.io(&op, self.save_version(&key, Some(v), &record, &op2)).await? {
+                Some(_) => {
+                    // Free the strict slot: decided records release cleanly
+                    // through the same schedule CAS path the Done flow uses.
+                    self.release_slot(&key, &record).await?;
+                    return Ok(());
+                }
+                None => continue,
+            }
+        }
+    }
+
     /// Strict-group entry: stages the repairable pre-writes and, once the
     /// checkpoint license covers this exact request id/generation/Tid,
     /// delivers the Start feed entry exactly once. Never callable through
@@ -367,6 +441,7 @@ impl StoreInboxProducer {
             .layout
             .admission(&request.scope, &request.input.input_id)?;
         let op = request.input.input_id.0.clone();
+        let sid = request.input.sid.clone();
         let digest = request.input.business_digest.clone();
         let existing = match self.admission_record(&key).await.map_err(|_| unknown(&op))? {
             Some((_, existing)) => existing,
@@ -412,6 +487,13 @@ impl StoreInboxProducer {
                 });
             }
             (None, None) => {}
+        }
+        // An undecided record resumes its phase machine here, including the
+        // Start stream append: a session strictly claimed since that record
+        // stranded must never resume it. Decided records only replay their
+        // terminal outcome and cannot produce new physical state.
+        if strict.is_none() && existing.decision.is_none() {
+            self.fence_strict_claim(&sid).await?;
         }
         self.advance(&key, false).await.map_err(|_| unknown(&op))
     }
