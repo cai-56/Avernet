@@ -777,12 +777,41 @@ async fn duel_loser_forfeits_its_staged_claim() {
     let (total, strict) = strict_slots(&rig).await;
     assert_eq!((total, strict), (1, 1), "no resident loser slot");
 
-    // Duel 2 at the next generation: retire the winner's round so the
-    // session is free, duel again, and prove the slot budget only carries
-    // winners — a later install still succeeds, never OutcomeUnknown.
+    // The forfeited round never resurrects at its OLD generation: after the
+    // winner's round retires, re-sending the loser's original gen-1 request
+    // is an error, writes nothing and executes nothing (nuance (b)).
     rig.retire_round(&one).await;
-    let winner2 = round("msg-d", 2);
-    let loser2 = round("msg-c", 2);
+    let before = physical_writes(&rig.store);
+    assert!(matches!(
+        two.rounds.admit(&loser).await,
+        Err(StoreError::Invalid { ref code }) if code == "stale_generation"
+    ));
+    assert_eq!(physical_writes(&rig.store), before);
+    assert_eq!(rig.inbox_entries(&one).await, 1, "no new executable Start");
+
+    // Same messageId at the NEW generation re-admits instead of wedging at
+    // the forfeited record: supersede → stage → license → one new Start.
+    let resubmit = round("msg-b", 2);
+    assert_eq!(
+        two.rounds.admit(&resubmit).await.unwrap(),
+        Admission::New { accepted: resubmit.clone() }
+    );
+    let input_id =
+        bcs_dist_store::group_admission::strict_round_input_id(&resubmit).unwrap();
+    assert!(matches!(
+        two.producer.admission_decision(&scope(), &input_id).await.unwrap(),
+        Some(AdmitOutcome::Duplicate(_))
+    ));
+    assert_eq!(rig.inbox_entries(&one).await, 2, "exactly one new Start");
+    let (total, strict) = strict_slots(&rig).await;
+    assert_eq!((total, strict), (2, 2));
+
+    // Duel 2 at the next generation: retire so the session is free, duel
+    // again, and prove the slot budget only carries winners — a later
+    // install still succeeds, never OutcomeUnknown.
+    rig.retire_round(&one).await;
+    let winner2 = round("msg-d", 3);
+    let loser2 = round("msg-c", 3);
     let pause = rig
         .store
         .pause_after("before.document.replace", &rig.ckpt_key(), 1);
@@ -810,7 +839,7 @@ async fn duel_loser_forfeits_its_staged_claim() {
     let (total, strict) = strict_slots(&rig).await;
     assert_eq!(
         (total, strict),
-        (2, 2),
+        (3, 3),
         "duels accumulate winners' claims only"
     );
     // The session keeps working: the winner replays by original identity.

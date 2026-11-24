@@ -328,6 +328,54 @@ pub(super) enum AdmissionResult {
 }
 
 impl StoreInboxProducer {
+    /// Same-message-key re-admission at a newer generation over a
+    /// decided-Rejected strict record (the forfeited claim of a duel
+    /// loser): the stale record is superseded wholesale by a fresh one and
+    /// the caller advances it as a new admission (stage-then-deliver under
+    /// the license gate). Live or undecided records are never superseded —
+    /// their entry-isolation rules stay exactly as they were. Returns true
+    /// when this call installed the fresh record.
+    pub async fn supersede_rejected_strict(
+        &self,
+        key: &str,
+        request: AdmitRequest,
+        connector: Option<ConnectorEventIdentity>,
+        round: &StrictRound,
+    ) -> Result<bool, StoreError> {
+        // The caller passes a prepared request: `prepare` already recomputed
+        // the durable business digest in place.
+        let op = request.input.input_id.0.clone();
+        let mut budget = EqBudget::new();
+        loop {
+            budget.attempt(&op).await?;
+            let Some((version, found)) = budget.io(&op, self.admission_record(key)).await?
+            else {
+                return Ok(false);
+            };
+            let supersedeable = found.strict.as_ref().is_some_and(|previous| {
+                found.decision.as_ref() == Some(&Decision::Rejected)
+                    && previous.request_id == round.request_id
+                    && round.generation > previous.generation
+            });
+            if !supersedeable {
+                return Ok(false);
+            }
+            let (_, schedule) = budget
+                .io(&op, self.schedule(&request.input.sid))
+                .await?;
+            let admission =
+                self.new_admission(request.clone(), schedule.generation, connector.clone(), Some(round.clone()))?;
+            if budget
+                .io(&op, self.save_version(key, Some(version), &admission, &op))
+                .await?
+                .is_some()
+            {
+                return Ok(true);
+            }
+            // CAS lost: re-read and re-classify; a competitor superseded it.
+        }
+    }
+
     /// Zero-write fence for resumed generic entries: a session that became
     /// strictly claimed (a staged strict slot, or a committed strict license)
     /// never resumes a stranded generic admission record. Two bounded reads
@@ -443,6 +491,17 @@ impl StoreInboxProducer {
         let op = request.input.input_id.0.clone();
         let sid = request.input.sid.clone();
         let digest = request.input.business_digest.clone();
+        // A forfeited (decided-Rejected) strict claim is superseded by the
+        // same message key at a newer generation: the loser's re-admission
+        // retargets its own durable record instead of wedging at the entry
+        // isolation (same rid, new round generation, old decision = Rejected).
+        if let Some(round) = &strict
+            && self
+                .supersede_rejected_strict(&key, request.clone(), connector.clone(), round)
+                .await?
+        {
+            return self.advance(&key, true).await.map_err(|_| unknown(&op));
+        }
         let existing = match self.admission_record(&key).await.map_err(|_| unknown(&op))? {
             Some((_, existing)) => existing,
             None => {
@@ -459,7 +518,7 @@ impl StoreInboxProducer {
                     });
                 }
                 let admission =
-                    self.new_admission(request, schedule.generation, connector, strict.clone())?;
+                    self.new_admission(request, schedule.generation, connector.clone(), strict.clone())?;
                 if self.save(&key, None, &admission, &op).await? {
                     return self.advance(&key, true).await.map_err(|_| unknown(&op));
                 }

@@ -820,18 +820,16 @@ impl GroupRoundRepo for StoreGroupRoundAdmission {
                 if Self::round_busy(license, &snapshot) {
                     return Ok(Admission::Busy);
                 }
-                let same_message = row_lane
-                    .as_ref()
-                    .is_some_and(|(_, original)| original.request_id == request.request_id);
-                if same_message {
-                    // Same message after a terminal round, or a stale
-                    // generation: the row decides; install re-checks.
-                    return self.install(request, snapshot, row).await;
-                }
+                // Every new-generation install pins the license chain: a
+                // stale (old) generation of any message id — including a
+                // re-sent forfeited round — never installs and never
+                // resurrects; only the exact expected next generation does.
                 if request.input.key.generation.get() != license.generation.get().saturating_add(1)
                 {
                     return Err(invalid("stale_generation"));
                 }
+                // Install re-checks the row identity: a stored row with this
+                // message id and changed normalization answers Conflict.
                 return self.install(request, snapshot, row).await;
             }
             None => {
