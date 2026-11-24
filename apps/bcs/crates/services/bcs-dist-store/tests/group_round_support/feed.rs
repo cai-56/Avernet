@@ -27,10 +27,23 @@ impl Prototype {
     pub async fn feed_permission(&self,key:&RoundKey)->Result<Value,StoreError> {
         self.validate(key)?;
         let e=self.store.load(&key.sid).await?.ok_or_else(||dependency("checkpoint_missing"))?;
-        let mut state=runner(&e.checkpoint)?.clone();
-        let record=matching(&mut state,key)?;
-        if record["terminal"].is_null() || record["feed_permission"].is_null() { return Err(error("no_permission")); }
-        Ok(record["feed_permission"].clone())
+        let state=runner(&e.checkpoint)?;
+        let encoded_key=encode(key)?;
+        let permission = match records(state)?.iter().find(|r|
+            r["accepted"]["input"]["key"]==encoded_key) {
+            Some(record) => record["feed_permission"].clone(),
+            None => {
+                // 压缩后的轮次从摘要核验过的冷证明取许可。
+                let entry = cold_list(state)?.iter().find(|entry| entry["tid"]==key.tid.0)
+                    .ok_or_else(|| error("round_missing"))?;
+                let Some(facts)=self.read_cold(entry).await? else {
+                    return Err(dependency("cold_missing"));
+                };
+                facts.permission.unwrap_or(Value::Null)
+            }
+        };
+        if permission.is_null() { return Err(error("no_permission")); }
+        Ok(permission)
     }
     async fn verified_permission(&self,permit:&Value)->Result<RoundKey,StoreError> {
         let key:RoundKey=decode(permit["key"].clone())?;

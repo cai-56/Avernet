@@ -56,3 +56,22 @@ List 首页取得按授权群过滤、按 Tid 唯一的版本化快照，行、t
 - **候选 profile v1：** 入站和公开单帧各 8 MiB，Feed 单事件 128 KiB、单批 256 KiB，分页最多 100 行，快照游标有效期 300 秒。默认历史投影为 0 条，非默认历史最多 100 条且与全部 Part 共同计入公开预算；无法完整编码则拒绝该投影，不静默截断产物。值在合同中明确但尚待真实编码和索引保留验证，不宣称上线默认。
 - **权限矩阵：** New 要求当前 published+invoke；Replay/Get/List/Subscribe 要求当前 read，撤销发布不剥夺已有读取权；Cancel 要求 read+cancel。订阅在每次输出前重验授权并在撤权通知时关闭；翻页重验，不能用旧 cut 绕过撤权。下游 start/resend/continue 与 query/cancel 继续使用独立节点委托，不从入口 read 推导。
 - **边界：** 原型 sink 是幂等测试接收端，不是 Connector；archive 是测试文档，不是 SQL；append/publish 使用独立 CAS 文档和真实内容许可，但不是 #4245 TaskFeed。正向原型证据不能证明这三条实际链路已经集成。
+
+### S1.1 生命周期闭环原型的物理 key 与写者（尚非生产冻结）
+
+下表固化测试级原型（`bcs-dist-store/tests/group_round_support`）的物理 key、唯一写者和 CAS/转存边界，checkpoint 仍为唯一执行权来源；同名事实在夹具模块 rustdoc 中以表格维护。该表描述测试 Model 文档，不是生产 SQL/表。
+
+| 切面 | 物理 key | 唯一写者 | CAS/转存边界 |
+| --- | --- | --- | --- |
+| 发现目录 | `t1-group-registry`（Sid 行） | 受理 Worker（发现先于许可，无需 owner seal） | 整文档 CAS；行数 ≤ 原型上界，满则拒绝，仅栅栏证成后显式回收 |
+| 请求意图（准备/废弃/过期墓碑） | `t1-request-registry` 内行 `{rid,state,request,head,owner}` | 受理 Worker（行绑定预期 head/owner） | 单文档整 CAS，无多键事务；废弃先栅栏后标 abandoned，墓碑长期可读且原型内不回收 |
+| 执行许可+轮次热证据 | checkpoint `runner_state.records[]`（`layout.ckpt(sid)`） | 已 seal 的 shard owner | 精确 `commit_seq` CAS；受理、终态、压缩、过期摘除同源 |
+| 冷证明 | `cold:<tid>` 文档 + checkpoint `state["cold"]` 索引 `{tid,digest}` | seal 后的 owner 先转存 | create-if-absent；读回与热证据相符才允许 checkpoint CAS 压缩；每次读回重算摘要，不符即错 |
+| 归档/closure | `archive:<tid>` / `closure:<tid>` | 模拟接收端 / finish 时的 owner | create-if-absent，摘要读回核对 |
+| Feed 许可与效果 | checkpoint 行 `feed_permission` → `feed:<sid>` / `feed-snapshot:<tid>` | 独立 publisher 凭 checkpoint 许可 | 许可随终态 CAS 固定；效果独立 CAS，压缩后仍按冷证明核对 |
+
+**过期顺序（墓碑先可读）：** 过期分两步。第一步把请求登记行 CAS 成 `expired` 并读回，从此同请求 `lookup`/`admit` 一律 Expired，终态结果在删除窗口内仍按证明可读；第二步才以 checkpoint CAS 摘除热记录/冷索引，随后物理删除 `cold:/archive:/closure:` 文档。整个窗口不存在可重执行间隙；墓碑行保留，不以直接删键换取容量。
+
+**有界方案（原型参数，非生产容量证明）：** 目录 Sid（默认 16）、请求登记活跃行（默认 16，废弃行不计）、每 Sid 保留轮次（默认 16，= 热记录 + 冷证明）、单记录字节量（默认 128 KiB，受理前与冷转存各验一次，超限拒绝不截断）均为构造参数，测试用显式小上界覆盖满时拒绝、废弃/过期后恢复与回收；废弃行只在显式 `recycle` 先证明旧 owner/head 已被栅栏阻断后删除，过期墓碑在原型中明确拒绝回收（容量限制以依赖错误暴露）。默认 16/16/16 不是生产持续运行证明。
+
+这些仍是模型级证据：真实 provider、SQL 表结构、Blob GC 与联合版本验收依次归 T2/T4/T7。

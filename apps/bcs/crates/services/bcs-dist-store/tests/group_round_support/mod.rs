@@ -1,11 +1,32 @@
 //! Bounded T1 protocol prototype only. Never linked into a production binary.
 //! Real CoordinationStore handles owner seals and checkpoint CAS. Model supplies
 //! document/lease primitives, not durability. All IDs in this fixture share scope.
+//!
+//! # Physical keys, unique writers and CAS boundaries
+//!
+//! The checkpoint is the only execution-authority source; every other key is
+//! recovery/effect evidence and must never authorize execution by itself.
+//!
+//! | 切面 | 物理 key (test Model 文档) | 唯一写者 | CAS/转存边界 |
+//! | --- | --- | --- | --- |
+//! | 发现目录 | `t1-group-registry` (Sid 行数组) | 受理 Worker (发现先于许可, 无需 owner seal) | 整文档 CAS; 行数 ≤ `max_sids`, 不用 TTL |
+//! | 请求意图 (准备/废弃/过期墓碑) | `t1-request-registry` 内条目 `{rid,state,request,head,owner}` | 受理 Worker (绑定预期 head/owner) | 整文档 CAS, 无多键事务; 废弃先栅栏后标记, 墓碑长期可读且在原型中不回收 |
+//! | 执行许可+轮次热证据 | checkpoint `runner_state` (CoordinationStore `layout.ckpt(sid)`) | 已 seal 的 shard owner | 精确 `commit_seq` CAS, 受理/终态/压缩/删除同源 |
+//! | 冷证明 | `cold:<tid>` 文档 + checkpoint `state["cold"]` 索引 `{tid,digest}` | seal 后的 owner 先转存 | create-if-absent + 读回相符后才允许 checkpoint CAS 压缩热证据; 读回每次重算摘要 |
+//! | 归档结果/closure | `archive:<tid>` / `closure:<tid>` | 模拟接收端 / finish 时的 owner | create-if-absent, 内容摘要读回核对 |
+//! | 派发效果/停止事实 | `sink:<tid>` / `stopped:<tid>` | 模拟接收端 | create-if-absent, 精确内容 |
+//! | Feed 许可与效果 | checkpoint 记录 `feed_permission` → `feed:<sid>` / `feed-snapshot:<tid>` | 独立 publisher 凭 checkpoint 许可 | 许可随终态 CAS 固定; 效果文档独立 CAS, 不需要执行权 |
+//! | 列表投影 | `projection:<sid>` | 列表采集器 | 单调 `seq` CAS, cut 时必须追平 |
+//!
+//! 过期顺序: 先在请求登记处写墓碑并读回 (期间重试一律 `Expired`), 再以
+//! checkpoint CAS 摘除热记录/冷索引, 最后才物理删除 `cold:/archive:/closure:`
+//! 文档; 整个删除窗口不存在可重执行间隙。回收只删登记行, 从不删 checkpoint。
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used, reason = "prototype fixture")]
 mod lifecycle;
 mod feed;
 mod listing;
 mod reservation;
+mod retention;
 use async_trait::async_trait;
 use bcs_dist_model::*;
 use bcs_dist_store::{coordination::CoordinationStore, layout::KeyLayout};
@@ -15,12 +36,44 @@ use bcs_test_support::store_model::Model;
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 
+/// Prototype-only capacity knobs. Defaults preserve the pre-existing prototype
+/// caps (16/16/16 plus a 128 KiB record window). Tests override them with small
+/// explicit limits to exercise saturation and recovery; these numbers are NOT
+/// production capacity evidence (production scale/recycling is T2/T4/T7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Bounds {
+    /// Sid rows retained by the bounded discovery directory.
+    pub max_sids: usize,
+    /// Live rows in the request registry: prepared intents plus expired
+    /// tombstones. Abandoned rows are excluded (fence evidence, recycled only
+    /// by the explicit gated recycle operation).
+    pub max_requests: usize,
+    /// Retained rounds per Sid: hot checkpoint records plus cold proofs.
+    pub max_rounds_per_sid: usize,
+    /// Encoded bytes of one round record, enforced at admit and at its cold
+    /// transfer. Oversized records are rejected, never silently truncated.
+    pub max_record_bytes: usize,
+}
+impl Default for Bounds {
+    fn default() -> Self {
+        Self { max_sids: 16, max_requests: 16, max_rounds_per_sid: 16,
+            max_record_bytes: 128 * 1024 }
+    }
+}
+impl Bounds {
+    /// Fail-closed physical row cap for the request registry; abandoned rows
+    /// are retained fence evidence and are only removed by recycle_abandoned.
+    pub const fn max_request_rows(&self) -> usize { self.max_requests + 16 }
+}
+
 pub struct Prototype {
     model: Arc<Model>,
     store: CoordinationStore,
     lease: MembershipLease,
     claim: ShardClaim,
+    bounds: Bounds,
     lose_commit: std::sync::atomic::AtomicBool,
+    lose_cold: std::sync::atomic::AtomicBool,
 }
 
 fn error(code: &str) -> StoreError { StoreError::Invalid { code: code.into() } }
@@ -39,9 +92,23 @@ fn initial() -> Checkpoint {
     Checkpoint { format_version: 1, commit_seq: CommitSeq(0), consumed: None,
         tasks: Default::default(), deadline_history: Default::default(),
         runner_state: Some(TaskRunnerState { tid: records_tid(), state: RunnerState
-            { format_version: 1, value: json!({"records": [], "generation": 0}) } }),
+            { format_version: 1, value: json!({"records": [], "generation": 0, "cold": []}) } }),
         dispatch_seq: Default::default(), deadlines: vec![], view_drafts: Default::default(),
         last_event_id: None, outbox: None }
+}
+/// Cold-proof index held by the same checkpoint state: `[{tid,digest}]`. Every
+/// read from a cold document must re-verify the indexed digest first.
+fn cold_list(state: &Value) -> Result<&Vec<Value>, StoreError> {
+    state["cold"].as_array().ok_or_else(|| error("cold_index"))
+}
+fn cold_list_mut(state: &mut Value) -> Result<&mut Vec<Value>, StoreError> {
+    state["cold"].as_array_mut().ok_or_else(|| error("cold_index"))
+}
+fn records(state: &Value) -> Result<&Vec<Value>, StoreError> {
+    state["records"].as_array().ok_or_else(|| error("records"))
+}
+fn records_mut(state: &mut Value) -> Result<&mut Vec<Value>, StoreError> {
+    state["records"].as_array_mut().ok_or_else(|| error("records"))
 }
 /// The record store lives in the checkpoint's runner state; absent state is an
 /// error here, never an empty store, so a decode gap cannot look like consent.
@@ -70,8 +137,11 @@ pub fn request(session: &str, message: &str, generation: u64) -> GroupStartReque
 }
 
 impl Prototype {
-    pub async fn new() -> Self { Self::from_model(Arc::new(Model::default()), 1).await }
-    async fn from_model(model: Arc<Model>, epoch: u64) -> Self {
+    pub async fn new() -> Self { Self::with_bounds(Bounds::default()).await }
+    pub async fn with_bounds(bounds: Bounds) -> Self {
+        Self::from_model(Arc::new(Model::default()), 1, bounds).await
+    }
+    async fn from_model(model: Arc<Model>, epoch: u64, bounds: Bounds) -> Self {
         let store = CoordinationStore::new(model.clone(), model.clone(), model.clone(),
             KeyLayout::new("t1", "positive").unwrap()).unwrap();
         let me = Instance { node: "worker".into(), incarnation: epoch.to_string() };
@@ -83,11 +153,22 @@ impl Prototype {
             LeaseClaim::Claimed(c) | LeaseClaim::AlreadyClaimed(c) => c,
             other => panic!("{other:?}"),
         };
-        Self { model, store, lease, claim, lose_commit: std::sync::atomic::AtomicBool::new(false) }
+        Self { model, store, lease, claim, bounds,
+            lose_commit: std::sync::atomic::AtomicBool::new(false),
+            lose_cold: std::sync::atomic::AtomicBool::new(false) }
     }
     pub async fn takeover(&self) -> Self {
         self.store.retire(&self.lease).await.unwrap();
-        Self::from_model(self.model.clone(), self.claim.owner.epoch.0 + 1).await
+        Self::from_model(self.model.clone(), self.claim.owner.epoch.0 + 1, self.bounds).await
+    }
+    /// 无活跃 owner 激活: 接任实例只从权威 shard 记录学习上一个 epoch,
+    /// 不从垂死实例的内存继承任何状态 (受理与唤醒覆盖同一路径)。
+    pub async fn recover(&self) -> Self {
+        self.store.retire(&self.lease).await.unwrap();
+        let previous = self.store.current(ShardId(42)).await.unwrap()
+            .map(|record| record.claim.owner.epoch.0);
+        let epoch = previous.map_or(1, |e| e + 1);
+        Self::from_model(self.model.clone(), epoch, self.bounds).await
     }
     pub async fn initialize_checkpoint(&self, sid: &Sid) -> Result<(), StoreError> {
         self.acquired(sid).await.map(|_| ())
@@ -138,7 +219,8 @@ impl Prototype {
         }
     }
     /// Registry is written before any checkpoint mutation, in this isolated scope.
-    /// It is finite and never pruned by this prototype; saturation fails closed.
+    /// It is finite; directory rows are only freed by the explicit fenced
+    /// recycle operation and saturation fails closed.
     pub async fn prepare(&self, request: &GroupStartRequest) -> Result<(), StoreError> {
         self.validate(&request.input.key)?;
         for _ in 0..8 {
@@ -147,7 +229,7 @@ impl Prototype {
             let rows_array = rows.as_array_mut().ok_or_else(|| error("registry"))?;
             let sid = &request.input.key.sid.0;
             if rows_array.iter().any(|v| v.as_str() == Some(sid)) { return Ok(()); }
-            if rows_array.len() >= 16 { return Err(dependency("registry_capacity")); }
+            if rows_array.len() >= self.bounds.max_sids { return Err(dependency("registry_capacity")); }
             rows_array.push(json!(sid));
             if self.replace("t1-group-registry", version, rows).await? { return Ok(()); }
         }
@@ -158,11 +240,16 @@ impl Prototype {
         let Some((_, registry)) = self.document("t1-group-registry").await? else { return Ok(None) };
         for sid in registry.as_array().ok_or_else(|| error("registry"))? {
             let sid = Sid(sid.as_str().ok_or_else(|| error("sid"))?.into());
-            if let Some(e) = self.store.load(&sid).await? {
-                for record in records(runner(&e.checkpoint)?)? {
-                    let accepted: AcceptedRound = decode(record["accepted"].clone())?;
-                    if accepted.request_id == request.request_id { return Ok(Some(accepted)); }
-                }
+            let Some(e) = self.store.load(&sid).await? else { continue };
+            let state = runner(&e.checkpoint)?;
+            for record in records(state)? {
+                let accepted: AcceptedRound = decode(record["accepted"].clone())?;
+                if accepted.request_id == request.request_id { return Ok(Some(accepted)); }
+            }
+            // 压缩后的求证走冷证明, 每次读回重算索引摘要。
+            for entry in cold_list(state)? {
+                let Some(facts) = self.read_cold(entry).await? else { continue };
+                if facts.accepted.request_id == request.request_id { return Ok(Some(facts.accepted)); }
             }
         }
         Ok(None)
@@ -181,12 +268,6 @@ impl Prototype {
         self.admit(request).await
     }
 }
-fn records(state: &Value) -> Result<&Vec<Value>, StoreError> {
-    state["records"].as_array().ok_or_else(|| error("records"))
-}
-fn records_mut(state: &mut Value) -> Result<&mut Vec<Value>, StoreError> {
-    state["records"].as_array_mut().ok_or_else(|| error("records"))
-}
 fn matching<'a>(state: &'a mut Value, key: &RoundKey) -> Result<&'a mut Value, StoreError> {
     let encoded = encode(key)?;
     records_mut(state)?.iter_mut().find(|r| r["accepted"]["input"]["key"] == encoded)
@@ -197,14 +278,19 @@ impl GroupRoundRepo for Prototype {
     async fn lookup(&self, identity: &GroupRequestIdentity<'_>) -> Result<GroupRequestRecord, StoreError> {
         let parts=identity.components();
         if parts[1]!="tenant" || parts[2]!="caller" || parts[3]!="group" { return Err(error("scope")); }
-        let Some((_,intent))=self.document(&format!("request:{}",parts[4])).await? else { return Ok(GroupRequestRecord::Absent) };
-        if intent["state"]=="abandoned" { return Ok(GroupRequestRecord::Absent); }
-        let request:AcceptedRound=decode(intent["request"].clone())?;
+        let Some(entry)=self.request_entry(&parts[4]).await? else { return Ok(GroupRequestRecord::Absent) };
+        // 废弃=未占用; 过期墓碑先读回, 不进入任何求证路径。
+        if entry["state"]=="abandoned" { return Ok(GroupRequestRecord::Absent); }
+        if entry["state"]=="expired" { return Ok(GroupRequestRecord::Expired); }
+        let request:AcceptedRound=decode(entry["request"].clone())?;
         if let Some(accepted)=self.find_request(&request).await? { return Ok(GroupRequestRecord::Accepted(accepted)); }
         Ok(GroupRequestRecord::Prepared(request))
     }
     async fn admit(&self, request: &GroupStartRequest) -> Result<Admission, StoreError> {
         self.validate(&request.input.key)?;
+        // 墓碑先于一切读回: 结果过期不能再以任何路径重跑。
+        if self.request_entry(&request.request_id.0).await?
+            .is_some_and(|entry| entry["state"]=="expired") { return Ok(Admission::Expired); }
         if let Some(original) = self.find_request(request).await? {
             return Ok(if original.request_digest == request.request_digest
                 && original.input.key.sid == request.input.key.sid {
@@ -230,7 +316,16 @@ impl GroupRoundRepo for Prototype {
         if state["generation"].as_u64().and_then(|v| v.checked_add(1)) != Some(request.input.key.generation.get()) {
             return Err(error("stale_generation"));
         }
-        if records(&state)?.len() >= 16 { return Err(dependency("round_capacity")); }
+        // 热记录与冷证明合计占用每 Sid 保留轮次配额。
+        if records(&state)?.len() + cold_list(&state)?.len() >= self.bounds.max_rounds_per_sid {
+            return Err(dependency("round_capacity"));
+        }
+        // 单记录字节量有界: 超限在提交前拒绝, 不静默截断。
+        let candidate = json!({"accepted":request,"terminal":null,"dispatch_intent":false,
+            "dispatched":false,"append":false,"published":false});
+        if serde_json::to_vec(&candidate).map_err(|_| error("encode"))?.len() > self.bounds.max_record_bytes {
+            return Err(dependency("record_budget"));
+        }
         // Reserve and commit against one exact checkpoint head. Conflict
         // classification reads authority again; a pending intent is not Busy.
         let reserved = match self.reserve_only(request).await {
@@ -248,8 +343,12 @@ impl GroupRoundRepo for Prototype {
         if self.validate(key).is_err() { return Ok(None); }
         let Some(e) = self.store.load(&key.sid).await? else { return Ok(None) };
         let key_value = encode(key)?;
-        let Some(r) = records(runner(&e.checkpoint)?)?.iter()
-            .find(|r| r["accepted"]["input"]["key"] == key_value) else { return Ok(None) };
+        let state = runner(&e.checkpoint)?;
+        let Some(r) = records(state)?.iter()
+            .find(|r| r["accepted"]["input"]["key"] == key_value) else {
+            // 压缩后的轮次只能从冷证明求值, 索引摘要不符即读失败。
+            return self.cold_view(key, state).await;
+        };
         let terminal: Option<TerminalProof> = decode(r["terminal"].clone())?;
         let result = if let Some(t) = &terminal {
             let (_, value) = self.document(&t.result_ref.key).await?.ok_or_else(|| dependency("archive_missing"))?;

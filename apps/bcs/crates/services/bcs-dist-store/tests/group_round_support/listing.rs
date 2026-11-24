@@ -76,6 +76,14 @@ impl Prototype {
                 // No fresh Get here: it could mix a later terminal into this cut.
                 rows.push(GroupRoundView { accepted,terminal,result:None });
             }
+            // 热转冷已完成的轮次同样属于该 cut, 只经冷摘要核验读回。
+            for entry in cold_list(&projection["state"])? {
+                let Some(facts)=self.read_cold(entry).await? else {
+                    return Err(dependency("cold_missing"));
+                };
+                rows.push(GroupRoundView { accepted:facts.accepted,
+                    terminal:facts.terminal,result:None });
+            }
         }
         if let Some((ready,resume))=pause {
             ready.notify_one();resume.notified().await;

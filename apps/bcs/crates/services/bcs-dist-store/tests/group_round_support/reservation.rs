@@ -1,14 +1,55 @@
-//! Request intent is not authority. Abandonment first advances the exact
-//! checkpoint head so a delayed acceptance cannot land, then releases the intent.
+//! Request intents live in ONE bounded registry document (`t1-request-registry`):
+//! one physical key, one CAS boundary, no multi-key transaction. Reservation
+//! intent is never execution authority. Abandonment first advances the exact
+//! checkpoint head (or replaces the owner seal) so a delayed acceptance cannot
+//! land, then marks the same row abandoned; the row stays as fence evidence and
+//! is only removed by the gated `recycle_abandoned` operation. Expired
+//! tombstones are permanent rows in this prototype: they keep `Admission`'s
+//! Expired answer readable and are not recycled.
 use super::*;
 
 pub struct Reserved {
     pub(super) request: GroupStartRequest,
-    snapshot: AcquiredSession,
-    intent_version: Version,
-    intent: Value,
+    pub(super) snapshot: AcquiredSession,
+    pub(super) intent_version: Version,
+    pub(super) intent: Value,
 }
+const REQUEST_REGISTRY: &str = "t1-request-registry";
 impl Prototype {
+    /// Bounded registry read: `(document version, rows)`. Rows are
+    /// `{rid,state,request,head,owner}` with state prepared|abandoned|expired.
+    pub(super) async fn request_registry(&self) -> Result<Option<(Version, Vec<Value>)>, StoreError> {
+        match self.document(REQUEST_REGISTRY).await? {
+            None => Ok(None),
+            Some((version, value)) => {
+                let rows = value.as_array().cloned().ok_or_else(|| error("request_registry"))?;
+                Ok(Some((version, rows)))
+            }
+        }
+    }
+    pub(super) async fn write_registry(&self, expected: Option<Version>, rows: Vec<Value>) -> Result<bool, StoreError> {
+        self.replace(REQUEST_REGISTRY, expected, Value::Array(rows)).await
+    }
+    pub(super) async fn request_entry(&self, rid: &str) -> Result<Option<Value>, StoreError> {
+        Ok(self.request_registry().await?.and_then(|(_, rows)|
+            rows.into_iter().find(|row| row["rid"] == json!(rid))))
+    }
+    /// 过期墓碑: CAS 把 prepared 行改为 expired; 已过期幂等, 墓碑先于删除可读。
+    pub(super) async fn mark_request_expired(&self, rid: &str) -> Result<(), StoreError> {
+        for _ in 0..8 {
+            let Some((version, mut rows)) = self.request_registry().await? else {
+                return Err(dependency("request_missing"));
+            };
+            let Some(row) = rows.iter_mut().find(|row| row["rid"] == json!(rid)) else {
+                return Err(dependency("request_missing"));
+            };
+            if row["state"] == json!("expired") { return Ok(()); }
+            if row["state"] != json!("prepared") { return Err(error("request_state")); }
+            row["state"] = json!("expired");
+            if self.write_registry(Some(version), rows).await? { return Ok(()); }
+        }
+        Err(dependency("request_contention"))
+    }
     pub async fn reserve_only(&self, request: &GroupStartRequest) -> Result<Reserved, StoreError> {
         self.validate(&request.input.key)?;
         self.prepare(request).await?;
@@ -18,50 +59,84 @@ impl Prototype {
         if state["generation"].as_u64().and_then(|v|v.checked_add(1))!=Some(request.input.key.generation.get()) {
             return Err(error("stale_generation"));
         }
-        if records(state)?.len()>=16 { return Err(dependency("round_capacity")); }
-        let path=format!("request:{}",request.request_id.0);
+        if records(state)?.len()+cold_list(state)?.len()>=self.bounds.max_rounds_per_sid {
+            return Err(dependency("round_capacity"));
+        }
+        let head=snapshot.envelope.checkpoint.commit_seq.0;
+        let owner=&snapshot.ownership.owner;
         for _ in 0..8 {
-            let old=self.document(&path).await?;
-            if let Some((version,intent))=&old {
-                if intent["state"]=="prepared" {
-                    // A prepared request is not a conflicting accepted Task. An
-                    // owner may retry its exact expected head; other intents wait.
-                    if intent["request"]!=encode(request)? { return Err(dependency("request_pending")); }
-                    if intent["head"]!=json!(snapshot.envelope.checkpoint.commit_seq.0)
-                        || intent["owner"]!=encode(&snapshot.ownership.owner)? {
-                        // acquired() has sealed this owner and loaded the exact
-                        // current head. A prior owner/head can no longer commit.
-                        // Retarget only the same original request and generation;
-                        // stale generation was rejected before this loop.
-                        let mut recovered=intent.clone();
-                        recovered["head"]=json!(snapshot.envelope.checkpoint.commit_seq.0);
-                        recovered["owner"]=encode(&snapshot.ownership.owner)?;
-                        if !self.replace(&path,Some(version.clone()),recovered).await? {
-                            continue;
-                        }
-                        continue;
-                    }
-                    return Ok(Reserved { request:request.clone(),snapshot,intent_version:version.clone(),intent:intent.clone() });
+            let old=self.request_registry().await?;
+            let (version,mut rows)=match old { Some((v,x))=>(Some(v),x), None=>(None,vec![]) };
+            let fresh=json!({"rid":request.request_id.0,"state":"prepared","request":request,
+                "head":head,"owner":owner});
+            if let Some(index)=rows.iter().position(|row| row["rid"]==json!(request.request_id.0)) {
+                let intent=rows[index].clone();
+                if intent["state"]=="abandoned" {
+                    // 栅栏在先: 该行已废弃并证实旧 head/owner 不能再写, 同消息
+                    // 重试按原语义复用同一槽位, 不静默放开其他请求。
+                    rows[index]=fresh;
+                    if !self.write_registry(version,rows).await? { continue; }
+                    return self.capture_reserved(request,snapshot).await;
                 }
-                if intent["state"]!="abandoned" { return Err(error("request_state")); }
+                if intent["state"]=="expired" { return Err(dependency("request_expired")); }
+                if intent["state"]!="prepared" { return Err(error("request_state")); }
+                if intent["request"]!=encode(request)? { return Err(dependency("request_pending")); }
+                if intent["head"]!=json!(head) || intent["owner"]!=encode(owner)? {
+                    // acquired() has sealed this owner and loaded the exact
+                    // current head. A prior owner/head can no longer commit.
+                    // Retarget only the same original request and generation;
+                    // stale generation was rejected before this loop.
+                    let mut recovered=intent;
+                    recovered["head"]=json!(head);
+                    recovered["owner"]=encode(owner)?;
+                    rows[index]=recovered;
+                    if !self.write_registry(version,rows).await? { continue; }
+                    continue;
+                }
+                return Ok(Reserved { request:request.clone(),snapshot,
+                    intent_version:version.ok_or_else(|| error("request_registry"))?,intent });
             }
-            let intent=json!({"state":"prepared","request":request,
-                "head":snapshot.envelope.checkpoint.commit_seq.0,"owner":snapshot.ownership.owner});
-            if self.replace(&path,old.map(|(v,_)|v),intent.clone()).await? {
-                let (intent_version,stored)=self.document(&path).await?.ok_or_else(||dependency("request_missing"))?;
-                if stored!=intent { return Err(dependency("request_raced")); }
-                return Ok(Reserved { request:request.clone(),snapshot,intent_version,intent });
+            let active=rows.iter().filter(|row| row["state"]!=json!("abandoned")).count();
+            if active>=self.bounds.max_requests { return Err(dependency("request_capacity")); }
+            if rows.len()>=self.bounds.max_request_rows() {
+                return Err(dependency("request_rows_capacity"));
+            }
+            rows.push(fresh);
+            if self.write_registry(version,rows).await? {
+                return self.capture_reserved(request,snapshot).await;
             }
         }
         Err(dependency("request_contention"))
     }
+    /// Read back the stored row after a registry CAS and verify identity; an
+    /// uncertain write never becomes a reservation without confirmation.
+    async fn capture_reserved(&self,request:&GroupStartRequest,snapshot:AcquiredSession)
+        -> Result<Reserved,StoreError> {
+        let (intent_version,rows)=self.request_registry().await?
+            .ok_or_else(||dependency("request_missing"))?;
+        let stored=rows.into_iter().find(|row| row["rid"]==json!(request.request_id.0))
+            .ok_or_else(||dependency("request_missing"))?;
+        if stored["request"]!=encode(request)? || stored["state"]!=json!("prepared")
+            || stored["head"]!=json!(snapshot.envelope.checkpoint.commit_seq.0)
+            || stored["owner"]!=encode(&snapshot.ownership.owner)? {
+            return Err(error("request_raced"));
+        }
+        Ok(Reserved { request:request.clone(),snapshot,intent_version,intent:stored })
+    }
     async fn release_intent(&self,reserved:&Reserved)->Result<(),StoreError> {
-        let path=format!("request:{}",reserved.request.request_id.0);
-        let old=self.document(&path).await?.ok_or_else(||dependency("request_missing"))?;
-        if old.1["state"]=="abandoned" { return Ok(()); }
-        if old.0!=reserved.intent_version || old.1!=reserved.intent { return Err(dependency("request_replaced")); }
-        let mut abandoned=old.1; abandoned["state"]=json!("abandoned");
-        if self.replace(&path,Some(old.0),abandoned).await? { Ok(()) } else { Err(dependency("request_raced")) }
+        for _ in 0..8 {
+            let Some((version,mut rows))=self.request_registry().await? else {
+                return Err(dependency("request_missing"));
+            };
+            let Some(row)=rows.iter_mut().find(|row| row["rid"]==json!(reserved.request.request_id.0)) else {
+                return Err(dependency("request_missing"));
+            };
+            if row["state"]=="abandoned" { return Ok(()); }
+            if row.clone()!=reserved.intent { return Err(error("request_replaced")); }
+            row["state"]=json!("abandoned");
+            if self.write_registry(Some(version),rows).await? { return Ok(()); }
+        }
+        Err(dependency("request_contention"))
     }
     pub async fn abandon(&self,reserved:&Reserved)->Result<(),StoreError> {
         let current=self.acquired(&reserved.request.input.key.sid).await?;
@@ -80,9 +155,12 @@ impl Prototype {
         if let Some(original)=self.find_request(request).await? {
             return Ok(self.replay(request,original));
         }
-        let path=format!("request:{}",request.request_id.0);
-        let current=self.document(&path).await?.ok_or_else(||dependency("request_missing"))?;
-        if current.0!=reserved.intent_version || current.1!=reserved.intent { return Err(error("abandoned_attempt")); }
+        // 共用注册表里其他请求的行会推进文档版本; 只有本行内容相等才有效,
+        // 不把并发登记的红利误判成本行替换。
+        let (_,rows)=self.request_registry().await?.ok_or_else(||dependency("request_missing"))?;
+        let current=rows.into_iter().find(|row| row["rid"]==json!(request.request_id.0))
+            .ok_or_else(||dependency("request_missing"))?;
+        if current!=reserved.intent { return Err(dependency("abandoned_attempt")); }
         let mut state=runner(&reserved.snapshot.envelope.checkpoint)?.clone();
         state["generation"]=json!(request.input.key.generation.get());
         records_mut(&mut state)?.push(json!({"accepted":request,"terminal":null,
