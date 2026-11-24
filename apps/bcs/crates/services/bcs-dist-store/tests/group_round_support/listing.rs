@@ -1,6 +1,16 @@
 use super::*;
 
-pub struct ListCut { pub rows: Vec<GroupRoundView> }
+/// One row of an immutable list cut, plus the contract sort channel.
+/// `status_updated_at` is the authoritative checkpoint commit sequence that
+/// last fixed the row's status: the terminal commit for completed rounds, the
+/// admission commit (`status_seq`) for running rows. The prototype maps the
+/// `(status_updated_at DESC, tid ASC)` order through this sequence; production
+/// writes a real status timestamp column (T4/T8), not a commit-seq proxy.
+pub struct CutRow {
+    pub view: GroupRoundView,
+    pub status_updated_at: u64,
+}
+pub struct ListCut { pub rows: Vec<CutRow> }
 impl Prototype {
     async fn registry(&self) -> Result<(Option<Version>,Vec<Sid>),StoreError> {
         match self.document("t1-group-registry").await? {
@@ -73,16 +83,22 @@ impl Prototype {
             for r in records(&projection["state"])? {
                 let accepted:AcceptedRound=decode(r["accepted"].clone())?;
                 let terminal:Option<TerminalProof>=decode(r["terminal"].clone())?;
+                let status_updated_at=terminal.as_ref().map(|t|t.commit_seq.0)
+                    .or_else(||r["status_seq"].as_u64())
+                    .ok_or_else(||error("status_seq_missing"))?;
                 // No fresh Get here: it could mix a later terminal into this cut.
-                rows.push(GroupRoundView { accepted,terminal,result:None });
+                rows.push(CutRow { view:GroupRoundView { accepted,terminal,result:None },
+                    status_updated_at });
             }
             // 热转冷已完成的轮次同样属于该 cut, 只经冷摘要核验读回。
             for entry in cold_list(&projection["state"])? {
                 let Some(facts)=self.read_cold(entry).await? else {
                     return Err(dependency("cold_missing"));
                 };
-                rows.push(GroupRoundView { accepted:facts.accepted,
-                    terminal:facts.terminal,result:None });
+                let status_updated_at=facts.terminal.as_ref().map(|t|t.commit_seq.0)
+                    .ok_or_else(||error("cold_not_terminal"))?;
+                rows.push(CutRow { view:GroupRoundView { accepted:facts.accepted,
+                    terminal:facts.terminal,result:None },status_updated_at });
             }
         }
         if let Some((ready,resume))=pause {

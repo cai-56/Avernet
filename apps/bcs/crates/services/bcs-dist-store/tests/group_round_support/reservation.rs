@@ -163,7 +163,10 @@ impl Prototype {
         if current!=reserved.intent { return Err(dependency("abandoned_attempt")); }
         let mut state=runner(&reserved.snapshot.envelope.checkpoint)?.clone();
         state["generation"]=json!(request.input.key.generation.get());
-        records_mut(&mut state)?.push(json!({"accepted":request,"terminal":null,
+        // status_seq: 权威受理提交的序号, 列表排序把它当作该行的
+        // status_updated_at 通道 (随后的终态 CAS 会覆盖为 terminal commit_seq)。
+        let status_seq=reserved.snapshot.envelope.checkpoint.commit_seq.0+1;
+        records_mut(&mut state)?.push(json!({"accepted":request,"status_seq":status_seq,"terminal":null,
             "dispatch_intent":false,"dispatched":false,"append":false,"published":false}));
         let snapshot=AcquiredSession { ownership:reserved.snapshot.ownership.clone(),
             envelope:reserved.snapshot.envelope.clone(),last_commit:reserved.snapshot.last_commit.clone() };

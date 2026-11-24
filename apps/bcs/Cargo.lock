@@ -1667,6 +1667,8 @@ dependencies = [
  "bcs-store-api",
  "bcs-test-support",
  "futures",
+ "hex",
+ "hmac",
  "serde",
  "serde_json",
  "sha2",

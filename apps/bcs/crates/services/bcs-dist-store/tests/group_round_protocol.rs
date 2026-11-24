@@ -98,10 +98,10 @@ async fn list_cut_waits_for_both_sids_and_keeps_an_immutable_page() {
     p.archive(&a.input.key, "a").await.unwrap();
     p.finish(&a.input.key).await.unwrap();
     assert!(p.list_cut().await.is_err());
-    assert!(cut.rows.iter().all(|r| r.terminal.is_none()));
+    assert!(cut.rows.iter().all(|r| r.view.terminal.is_none()));
     p.project(&a.input.key.sid).await.unwrap();
     let next = p.list_cut().await.unwrap();
-    assert_eq!(next.rows.iter().filter(|r| r.terminal.is_some()).count(), 1);
+    assert_eq!(next.rows.iter().filter(|r| r.view.terminal.is_some()).count(), 1);
 }
 
 #[tokio::test]
@@ -119,7 +119,7 @@ async fn concurrent_commit_during_cut_is_rejected_not_mixed() {
     };
     let (cut,())=tokio::join!(query,writer);
     assert!(cut.is_err());
-    assert_eq!(p.list_cut().await.unwrap().rows.iter().filter(|r|r.terminal.is_some()).count(),1);
+    assert_eq!(p.list_cut().await.unwrap().rows.iter().filter(|r|r.view.terminal.is_some()).count(),1);
 }
 
 #[tokio::test]

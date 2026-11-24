@@ -257,7 +257,7 @@ impl Prototype {
     /// Version-gated physical deletion (test Model only). A tombstone must be
     /// readable before any proof document reaches this path; a failed delete
     /// propagates as an error, never a silent success.
-    async fn delete_doc(&self, path: &str) -> Result<(), StoreError> {
+    pub(super) async fn delete_doc(&self, path: &str) -> Result<(), StoreError> {
         let Some((version, _)) = self.document(path).await? else { return Ok(()) };
         let outcome = self.model.mutate_json(path, WriteCondition::Version(version),
             JsonMutation::Delete, Expiry::Persistent).await;

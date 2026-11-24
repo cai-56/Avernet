@@ -17,6 +17,8 @@
 //! | 派发效果/停止事实 | `sink:<tid>` / `stopped:<tid>` | 模拟接收端 | create-if-absent, 精确内容 |
 //! | Feed 许可与效果 | checkpoint 记录 `feed_permission` → `feed:<sid>` / `feed-snapshot:<tid>` | 独立 publisher 凭 checkpoint 许可 | 许可随终态 CAS 固定; 效果文档独立 CAS, 不需要执行权 |
 //! | 列表投影 | `projection:<sid>` | 列表采集器 | 单调 `seq` CAS, cut 时必须追平 |
+//! | 列表快照/游标 | 首页一次性物化 `snapshot:<cut>`, 续页只读该文档 | 列表采集器 (create-if-absent) / 保留释放走版本删 | 续页不重跑实时采集; 释放或过期即明确拒绝, 不静默回退实时视图 |
+//! | List 读权限 | `t1-read-acl` 行 `{principal,groups}` | 授权夹具操作 | 首页与每次续页都重验; 撤销后旧游标不再披露 |
 //!
 //! 过期顺序: 先在请求登记处写墓碑并读回 (期间重试一律 `Expired`), 再以
 //! checkpoint CAS 摘除热记录/冷索引, 最后才物理删除 `cold:/archive:/closure:`
@@ -25,6 +27,9 @@
 mod lifecycle;
 mod feed;
 mod listing;
+/// Pagination/cursor extensions are `pub` so test targets can name their
+/// types directly (`support::pagination::{...}`); sibling supports stay `mod`.
+pub mod pagination;
 mod reservation;
 mod retention;
 use async_trait::async_trait;
@@ -72,6 +77,10 @@ pub struct Prototype {
     lease: MembershipLease,
     claim: ShardClaim,
     bounds: Bounds,
+    /// Logical milliseconds for cursor validity windows. Prototype-only clock:
+    /// tests advance it explicitly; production cursor deadlines come from real
+    /// clocks (T8), not from this fixture field.
+    clock: std::sync::atomic::AtomicU64,
     lose_commit: std::sync::atomic::AtomicBool,
     lose_cold: std::sync::atomic::AtomicBool,
 }
@@ -153,9 +162,14 @@ impl Prototype {
             LeaseClaim::Claimed(c) | LeaseClaim::AlreadyClaimed(c) => c,
             other => panic!("{other:?}"),
         };
-        Self { model, store, lease, claim, bounds,
+        let prototype = Self { model, store, lease, claim, bounds,
+            clock: std::sync::atomic::AtomicU64::new(0),
             lose_commit: std::sync::atomic::AtomicBool::new(false),
-            lose_cold: std::sync::atomic::AtomicBool::new(false) }
+            lose_cold: std::sync::atomic::AtomicBool::new(false) };
+        // Seed the default List read permission for the fixture principal so
+        // unauthorized access is the explicit, observable outcome of a revoke.
+        prototype.grant_read(&expected_scope().principal.0).await.unwrap();
+        prototype
     }
     pub async fn takeover(&self) -> Self {
         self.store.retire(&self.lease).await.unwrap();
@@ -321,8 +335,8 @@ impl GroupRoundRepo for Prototype {
             return Err(dependency("round_capacity"));
         }
         // 单记录字节量有界: 超限在提交前拒绝, 不静默截断。
-        let candidate = json!({"accepted":request,"terminal":null,"dispatch_intent":false,
-            "dispatched":false,"append":false,"published":false});
+        let candidate = json!({"accepted":request,"status_seq":0,"terminal":null,
+            "dispatch_intent":false,"dispatched":false,"append":false,"published":false});
         if serde_json::to_vec(&candidate).map_err(|_| error("encode"))?.len() > self.bounds.max_record_bytes {
             return Err(dependency("record_budget"));
         }
