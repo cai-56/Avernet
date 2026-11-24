@@ -8,7 +8,9 @@
 
 - 产品参照：[原始 Group A2A spec（#3979 固定版本）](https://github.com/inclusionAI/Avernet/blob/387cd5c32a4d7c391a298ce6dfc3164cf3c764ab/apps/bcs/specs/2026-11-05-group-as-agent/spec.md)。原案用 Session activation / Run 和 `bcs_events` 关联一轮，要求忙时拒绝、最终产物持久化和整轮停止确认。
 - 设计参照：[#4190 spec](https://github.com/inclusionAI/Avernet/blob/97a873ccdd33d1dc8d4b804b39a69ea0e7483863/apps/bcs/specs/2026-11-18-distributed-group-as-agent/spec.md) 与[实施计划](https://github.com/inclusionAI/Avernet/blob/97a873ccdd33d1dc8d4b804b39a69ea0e7483863/apps/bcs/specs/2026-11-18-distributed-group-as-agent/plan.md)。沿用其单一分布式 Session、纯 Runner 和 Worker 提交结果的方向；D0～D06 中的类型与方法不是现行 API。
-- 实现基线（2026-11-24）：[GitHub dev `82a657e78`](https://github.com/inclusionAI/Avernet/tree/82a657e78b6a648b9959a77761cdd660a5cb383a/apps/bcs) 已合入 [Gateway #4132](https://github.com/inclusionAI/Avernet/pull/4132)、[Worker 协调 #4145](https://github.com/inclusionAI/Avernet/pull/4145) 和 [Connector #4133](https://github.com/inclusionAI/Avernet/pull/4133)。Connector 已有派发认领、每次调用的恢复/取消和出站 A2A 适配，但[尚未装配到 `bcs`，部分接管与未决上报仍是占位合同](../2026-11-17-connector-runtime/validation.md)。Gateway router 也未挂载；[Worker 协调](../../crates/services/bcs-dist-worker/README.md)不执行 reducer/outbox。[可恢复 Worker #4245](https://github.com/inclusionAI/Avernet/pull/4245) 仍在审，[群 Runner #4237](https://github.com/inclusionAI/Avernet/pull/4237) 仍是设计，不能把这些组件等同于可调用的分布式 FSM 群。
+- 实现基线（2026-11-24）：[GitHub dev `040a6267c`](https://github.com/inclusionAI/Avernet/tree/040a6267c40e866a09dcd79a9bea639503b6bca8/apps/bcs)（相对前次 `82a657e78`，BCS 代码无变化） 已合入 [Gateway #4132](https://github.com/inclusionAI/Avernet/pull/4132)、[Worker 协调 #4145](https://github.com/inclusionAI/Avernet/pull/4145) 和 [Connector #4133](https://github.com/inclusionAI/Avernet/pull/4133)。Connector 已有派发认领、每次调用的恢复/取消和出站 A2A 适配，但[尚未装配到 `bcs`，部分接管与未决上报仍是占位合同](../2026-11-17-connector-runtime/validation.md)。Gateway router 也未挂载；[Worker 协调](../../crates/services/bcs-dist-worker/README.md)不执行 reducer/outbox。[可恢复 Worker #4245](https://github.com/inclusionAI/Avernet/pull/4245) 仍在审，[群 Runner #4237](https://github.com/inclusionAI/Avernet/pull/4237) 仍是设计，不能把这些组件等同于可调用的分布式 FSM 群。
+
+- 联合构建必须同时对齐 #4245 固定版本的 model、Service API、Connector report、Inbox/Store 和 Worker，不能只取 processor。dev Connector 的通用 `admit` 与新版 Inbox 不直接兼容；采用配套的 `ConnectorAdmission` / `admit_connector` 路径，保留 claim fence 和稳定输入身份，不伪造远端 event ID。以无远端事件 ID 的正常 GetTask 完成结果经过真实 Inbox 到达 Runner 为集成门槛，具体依赖见 plan。
 
 ## 已明确的产品规则：Session 可复用，每个 Task 启动一轮 FSM
 
@@ -48,7 +50,7 @@
 
 - 首次发送前记录操作、稳定请求 ID、发送内容和有效配置的摘要、实际去重域及保证有效的截止时间。接管时重新解析目标并检查当前授权；即使 `credential_ref` 或 message ID 不变，域变了、期限已过或无法证明仍有效，都不能依赖幂等性重发。授权上下文来自受理及派发记录，至少区分 scope、群、轮次、节点、attempt、目标和操作；同一 binding 的研究节点无权发新数据，不应影响评审节点独立获准的 query/cancel。
 - 首次受理回执须与原操作关联，固定目标域、远端 Task 和 context 引用。查询、流事件和取消响应都要与该引用及原 attempt、操作匹配；收到别的 Task 的终态不证明本调用已停，也不能把它的输出交给下游。没有可核实引用时保留未知。
-- 首批只发布能在恢复期内按原远端 Task 取回**完整、有序最终产物**的 BotTask；用真实 GetTask 结果验证此能力，不接受仅有 `Completed` 或不可恢复的 Delta 流。断流后从完整快照恢复，不拼接部分流和快照。已确认停止但结果缺失时不宣告成功；按结果恢复期限有界重查，耗尽则以结果不完整失败收尾。运行中若返回 `INPUT_REQUIRED` / `AUTH_REQUIRED`，冻结“不支持轮内交互”的失败原因、停止新派发，经同一停止屏障收尾，不公开追问、代填或等用户到总 deadline。
+- 首批只发布能在恢复期内按原远端 Task 取回**完整、有序最终产物**的 BotTask；用真实 GetTask 结果验证此能力，不接受仅有 `Completed` 或不可恢复的 Delta 流。正常不断流与断流接管遵守同一规则：`Completed` 状态帧只能提供经核验的停止事实，不能直接固定产物 `Final`。完整 GetTask 的清单、顺序、摘要及入站预算验证通过并持久固定后，才首次提交产物 Final；Inbox 的首次有效内容不能靠后续完整 Final 覆盖。恢复时不拼接部分流和快照。已确认停止但结果缺失时不宣告成功；按结果恢复期限有界重查，耗尽则以结果不完整失败收尾。运行中若返回 `INPUT_REQUIRED` / `AUTH_REQUIRED`，冻结“不支持轮内交互”的失败原因、停止新派发，经同一停止屏障收尾，不公开追问、代填或等用户到总 deadline。
 
 ### 2. 重试：同一条消息究竟由哪些字段标识？（D01、D02；调用方 / Gateway）
 
@@ -68,13 +70,14 @@
 
 **通知不阻塞下一轮。** 已提交的终态发布义务由可恢复的独立发布队列跟踪，保留 Task 内事件顺序、稳定事件 ID 和待确认位置；TaskFeed append 失败只重试通知，不在 A 的轮次退役或 B 的调度路径上同步等待。验收时让共享 feed 持续写失败，不只是暂停 SSE 客户端；要求 A 仍可查且 B 实际启动，恢复 feed 后原事件按序补发。发布积压须有界，容量不足可在受理前按服务容量拒绝，不能把已完成的 A 伪报 BUSY。
 
-首次补发也须有权写。权威提交要留下可独立验证的 feed 发布许可，绑定 Sid、轮次、事件范围、内容摘要和 Sid 前驱。即使 A 从未成功 append 且 B 已替换 checkpoint，存储也能按许可首次发布 A；B 的业务执行不等 A，但 B 的 feed 不能越过 A。普通队列记录不构成许可，其他 effect 仍受当前 outbox 栅栏约束。
+首次补发也须有权写。权威提交要为 `AppendEvents` 与 `PublishSnapshot` 成对留下可独立验证的许可，绑定 Sid、轮次、effect 身份、事件范围/内容摘要/Sid 前驱以及快照摘要/source_commit/snapshot_event_id。两种效果均异步执行；即使 A 从未成功 append 且 B 已替换 checkpoint，存储也能先发布 A 的事件、再发布对应快照。append 成功但 publish 前宕机仍可恢复，不因前者成功就清掉后者的许可或引用 pin。B 的业务执行不等 A，但 B 的 feed 不能越过 A。公共 Get 的权威终态证明不依赖 feed 快照发布；通知义务的退役/裁剪必须验证两步完成或同 Task 快照被合法更新覆盖。普通队列记录不构成许可，其他 effect 仍受当前 outbox 栅栏约束。
 
-**接管和持续容量。** Connector 已 ACK 后死亡，不得寄望旧 hint 重现。Worker 的 shard Supervisor 根据权威 Dispatch 和 holder 存活性重新通知接任者，凭已保存的远端身份在原 deadline 内接回在途调用，不重启远端任务。Dispatch 目录须能持续接受同 shard 的成功流量；只有终结事实已持久、无人再需重放或监督且旧写仍可被拒绝，才可回收目录项。checkpoint 压缩、TTL 或删除未知调用均不能替代此证明。
+**接管和持续容量。** Connector 已 ACK 后死亡，不得寄望旧 hint 重现。Worker 的 shard Supervisor 根据权威 Dispatch 和 holder 存活性重新通知接任者，凭已保存的远端身份在原 deadline 内接回在途调用，不重启远端任务。Dispatch 目录须能持续接受同 shard 的成功流量；只有终结事实已持久、无人再需重放或监督且旧写仍可被拒绝，才可回收目录项。checkpoint 压缩、TTL 或删除未知调用均不能替代此证明。回收与 Supervisor 扫描共享稳定目录键和版本化游标，不沿用可收缩数组的下标；删除游标之前的终结项不得漏掉尚在执行的项或使重启扫描永久报错，当前扫描 work 的引用须受保护。
 
 **异常收尾与永久未知。** 正常 Runner、用户取消、deadline、步数/输出/容量上限、独立 finalizer、隔离和恢复路径都不能绕过同一终态裁决。取消意图或超时不是停止证明。任一在途 attempt 未确认结束时先关闭新派发，收尾期内 context 继续 BUSY；达到核实期限仍未知则持久标记 context 为 `Quarantined`，保留每个未核实调用与监督义务。
 
-- 短期查询耗尽后，将未知调用交给持久核实队列再释放普通活跃槽。按到期时间低频、有界重查；重启恢复，迟到通知或权限恢复可触发提前核实，不授权重发。无查询能力或无控制权限时保留监督义务并告警，不向下游发送数据。隔离项有独立容量和并发预算，受理前预留；积压不得挤占其他 context 的普通调用槽或丢弃已承担的义务。
+- 短期查询耗尽后，在权威 Dispatch 中以受保护 CAS 登记核实模式、独立 claim epoch 和待调度义务，并使普通 claim 失效；确认交接后才释放普通槽。队列仅是可修复索引，不能另立所有权源；CAS 后未入队也须被 Supervisor 发现。普通 claim、旧 hint 和原实例 actor 重建均拒绝核实模式，核实者不要求原进程死亡即可按独立 epoch 领取，旧 holder 写被拒。按到期时间低频、有界重查；重启恢复，迟到通知或权限恢复可触发提前核实，只允许获准的 query/cancel 与报告，不授权重发。无查询能力或无控制权限时保留监督义务并告警，不向下游发送业务数据。隔离项有独立容量和并发预算，受理前预留；积压不得挤占其他 context 的普通调用槽或丢弃已承担的义务。
+- 按请求找回任务是独立能力，不是标准 GetTask 的推论。当前真实 A2A adapter 的 `ByRequest` 为 `Unsupported`；需要启动回包丢失后恢复的部署须交付经协商、绑定原请求作用域的查询扩展与真实 adapter 验收。标准 profile 没有远端 Task ID 时继续安全隔离，不猜造引用或重发；扩展 profile 要验证索引迟到后主动查得原 Task 并核验停止，而非向假 port 注入结果。
 - 隔离不是 Task 终态。A 的 Get 返回原 Tid、非终态 `WORKING` 和公开原因 `STOP_UNCONFIRMED`；订阅发送这份状态后关闭当前 SSE（不是终态帧），重连可重新获取；阻塞 send 仍受原等待上限约束。相同请求重试取回 A 和原状态，不创建新轮。
 - 隔离时同 context 的新请求返回 `400 / FAILED_PRECONDITION`、`CONTEXT_UNAVAILABLE`，与正常 `409 / CONTEXT_BUSY` 区分。即使永远没有证据也维持此行为，重启、时间流逝、GC 或普通管理员解锁均不是证据。已证实全部停止后提交冻结裁决的 `Failed` 或 `Canceled`，再允许新轮。核实期限、告警路由及可审计人工证据格式留给部署评审。
 - 这是对 #3979「可以先公开 FAILED、context 继续隔离」的明确取舍：本案遵守已确定的「整轮停稳才终结」，不向上游虚报失败已收尾。
@@ -104,7 +107,7 @@
 ## 开始实施和宣称可用是两道门槛
 
 - **D0 先验证同一 Sid 上的受理与完成，再验证列表快照。** 用 A/B 两轮校验每个持久切面；列表必须能证明覆盖查询开始前已公开的提交。重试与下游证据样例可以并行。 对齐 #4245 的受理职责、#4133 能提供的停止事实、#4237 的 Runner 输入/结果。写出各故障点的持久记录、唯一写者、重试返回值。第 4～5 问中未定的能力不在 Card 宣告。旧计划中的类型名和 crate 版本不直接复制：当前 [Service API](../../crates/service-api/bcs-service-api/Cargo.toml) 为 7.1.0，应从该基线评估增量兼容性。
-- **D05 / D06 不因只做 FSM 而消失。** 消费者合同测试覆盖抢占、丢回复、迟到事件和终态/释放间隙；Blob 清理要有无引用证明，checkpoint 压缩后仍能拒绝旧代次。#4190 提议公开响应/单个 SSE 帧共享 8 MiB 预算；#4245 则有意不对通用 Worker 施加正文大小配额。讨论点是由哪一层保证已成功的产物一定能读回，而不是把 HTTP 限额加给所有 Worker。建议在群结果发布前校验，在公开读取时限制实际 IO 和编码；超限不得静默截断。结果保留期、去重墓碑和 Worker 成员记录是不同生命周期，不能共用一个 TTL。
+- **D05 / D06 不因只做 FSM 而消失。** 消费者合同测试覆盖抢占、丢回复、迟到事件和终态/释放间隙；Blob 清理要有无引用证明，checkpoint 压缩后仍能拒绝旧代次。#4190 提议公开响应/单个 SSE 帧共享 8 MiB 预算；#4245 固定版本另在 Worker `prepare.rs` 解引用下游事件时使用 `PHASE_ONE_MAX_INPUT_PAYLOAD_BYTES`（8 MiB），并非无正文限制。公开预算、入站节点结果预算和内部 Feed 编码上限分别约束不同边界；小最终产物或小 Blob 引用不能豁免大中间结果。Connector 从 IO 起限长，在首次报告前校验完整事件大小；严格来源超限时保存独立可核验的停止事实并提交有界失败，不静默截断、不误报成功，也不把正常业务超限当作存储损坏隔离。未核实停止仍经统一屏障，不能靠读到超限推断已停。结果保留期、去重墓碑和 Worker 成员记录是不同生命周期，不能共用一个 TTL。
 - D0 同时冻结公开和内部编码预算：#4245 固定版本 TaskFeed 单事件 128 KiB、单批 256 KiB，并非公开 8 MiB。允许以不可变、受保护的归档引用承载大产物，但提交前须证明内部事件/批能写且公开投影可完整还原。D0 同时冻结权限矩阵、撤权边界、分页版本与期限、非默认投影预算；群详情的版本一致性不构成发布目录或 Task 索引证明。
-- 联合角色需共享支持精确版本 CAS、`PersistentJsonMerge`、`AtomicJson`、Stream 与 `StreamGroups`、KV、ZSet、membership/lease 的真实 provider；须证明不同更新方式在同一文档上互操作。新生产 Runner 除 FSM 用例外须通过自己的 R25 集中合同，validator 测试不代替它。
+- 联合角色需共享支持精确版本 CAS、`PersistentJsonMerge`、`AtomicJson`、Stream 与 `StreamGroups`、KV、ZSet、membership 与 `RetainedLease` 的真实 provider；须证明不同更新方式在同一文档上互操作。普通 `StrictLease`/TTL 删键不等价：必须保留可区分 `Terminated/Dead` 与 `Absent/Unknown` 的证据，覆盖仍被引用的接管义务，并在 provider 重启后验证。新生产 Runner 除 FSM 用例外须通过自己的 R25 集中合同，validator 测试不代替它。
 - **集成验收（未执行）。** 先用真实角色和可控下游跑两节点 FSM 的 send/get/stream/cancel，再分进程注入以上故障；核对只有一轮业务执行、Get/SSE 的最终 Artifact 一致、停止未知不释放。结果表述要区分库测试、真实 provider、跨进程接管和部署。本文只提出讨论和验证条件，不表示这些行为已经交付。
