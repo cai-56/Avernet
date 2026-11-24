@@ -1677,6 +1677,8 @@ dependencies = [
  "bcs-dist-encoding",
  "bcs-dist-model",
  "bcs-dist-projection",
+ "bcs-dist-runner-fsm",
+ "bcs-domain",
  "bcs-service-api",
  "bcs-store-api",
  "bcs-test-support",
