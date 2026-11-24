@@ -280,7 +280,12 @@ impl InboxProducerPort for StoreInboxProducer {
         Some(self.inner.scan_budget.profile())
     }
     async fn admit(&self, request: AdmitRequest) -> Result<AdmitOutcome, StoreError> {
-        self.admit_scoped(request, None).await
+        match self.admit_scoped(request, None, None).await? {
+            AdmissionResult::Outcome(outcome) => Ok(outcome),
+            // The generic entry never drives a strict record (marker check
+            // below); reaching staging here is an invariant break.
+            AdmissionResult::Staged => Err(unknown("strict_admission_staged")),
+        }
     }
     async fn admit_connector(
         &self,
@@ -293,31 +298,62 @@ impl InboxProducerPort for StoreInboxProducer {
                 code: "session_not_found".into(),
             })?
             .1;
-        self.admit_scoped(
-            AdmitRequest {
-                scope: spec.scope,
-                input: request.input,
-                create_session: None,
-                create_task: None,
-            },
-            Some(request.identity),
-        )
-        .await
+        match self
+            .admit_scoped(
+                AdmitRequest {
+                    scope: spec.scope,
+                    input: request.input,
+                    create_session: None,
+                    create_task: None,
+                },
+                Some(request.identity),
+                None,
+            )
+            .await?
+        {
+            AdmissionResult::Outcome(outcome) => Ok(outcome),
+            AdmissionResult::Staged => Err(unknown("strict_admission_staged")),
+        }
     }
     async fn append_stream(&self, request: AppendAgentEvent) -> Result<InboxPos, StoreError> {
         self.append_intermediate(request).await
     }
 }
 
+/// Terminal state of one admission visit: a public outcome, or a staged
+/// strict record waiting for its checkpoint license.
+pub(super) enum AdmissionResult {
+    Outcome(AdmitOutcome),
+    Staged,
+}
+
 impl StoreInboxProducer {
+    /// Strict-group entry: stages the repairable pre-writes and, once the
+    /// checkpoint license covers this exact request id/generation/Tid,
+    /// delivers the Start feed entry exactly once. Never callable through
+    /// the generic (`InboxProducerPort::admit`) path.
+    pub async fn admit_strict_round(
+        &self,
+        request: AdmitRequest,
+        round: StrictRound,
+    ) -> Result<crate::group_admission::StrictOutcome, StoreError> {
+        match self.admit_scoped(request, None, Some(round)).await? {
+            AdmissionResult::Outcome(outcome) => {
+                Ok(crate::group_admission::StrictOutcome::Delivered(outcome))
+            }
+            AdmissionResult::Staged => Ok(crate::group_admission::StrictOutcome::Staged),
+        }
+    }
+
     async fn admit_scoped(
         &self,
         mut request: AdmitRequest,
         connector: Option<ConnectorEventIdentity>,
-    ) -> Result<AdmitOutcome, StoreError> {
+        strict: Option<StrictRound>,
+    ) -> Result<AdmissionResult, StoreError> {
         if let Err(error) = self.prepare(&mut request, connector.as_ref()).await {
             if matches!(&error, StoreError::Invalid { code } if code == "frozen_spec_conflict" || code == "frozen_task_conflict") {
-                return Ok(AdmitOutcome::ContentConflict);
+                return Ok(AdmissionResult::Outcome(AdmitOutcome::ContentConflict));
             }
             if matches!(&error, StoreError::NotApplied { code } if code != "session_not_found")
                 || matches!(&error, StoreError::OutcomeUnknown { .. })
@@ -336,7 +372,19 @@ impl StoreInboxProducer {
             Some((_, existing)) => existing,
             None => {
                 let (_, schedule) = self.schedule(&request.input.sid).await.map_err(|_| unknown(&op))?;
-                let admission = self.new_admission(request, schedule.generation, connector)?;
+                // Source isolation with zero extra reads: strict round slots
+                // stay in this schedule as session claim marks, so a generic
+                // (old JSON-RPC) admission is rejected here, before its
+                // record is written and before any physical write.
+                if strict.is_none()
+                    && schedule.slots.values().any(|slot| slot.strict)
+                {
+                    return Err(StoreError::NotApplied {
+                        code: "strict_claim_source".into(),
+                    });
+                }
+                let admission =
+                    self.new_admission(request, schedule.generation, connector, strict.clone())?;
                 if self.save(&key, None, &admission, &op).await? {
                     return self.advance(&key, true).await.map_err(|_| unknown(&op));
                 }
@@ -351,7 +399,19 @@ impl StoreInboxProducer {
             }
         };
         if existing.request.input.business_digest != digest {
-            return Ok(AdmitOutcome::ContentConflict);
+            return Ok(AdmissionResult::Outcome(AdmitOutcome::ContentConflict));
+        }
+        // Entry isolation: a strict record is repaired only by its own entry
+        // (same request id and generation); the generic entry never adopts
+        // one, and a strict entry never takes over a generic record.
+        match (&existing.strict, &strict) {
+            (Some(a), Some(b)) if a == b => {}
+            (Some(_), _) | (_, Some(_)) => {
+                return Err(StoreError::NotApplied {
+                    code: "strict_admission_entry".into(),
+                });
+            }
+            (None, None) => {}
         }
         self.advance(&key, false).await.map_err(|_| unknown(&op))
     }
