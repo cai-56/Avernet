@@ -1,6 +1,6 @@
 # FSM 群 A2A：D0 合同决策（2026-11-24）
 
-状态：**五项设计方向已选定，物理协议待验证，D0 未冻结**。本文细化[讨论稿](spec.md)，验证工作归入[实施计划](plan.md)的 T1～T9。以下记录和字段是设计，不是 `dev` 已交付的 API。[#4245 固定版本的受理说明](https://github.com/inclusionAI/Avernet/blob/c7187edcc99354f017f2e1a9bfcb3d6e88c15b96/apps/bcs/crates/services/bcs-dist-store/src/inbox/README.md)区分 input 文档、schedule、checkpoint 和 Inbox；现行 input 级 CAS 本身不能裁决不同 input 争用同一 Sid。
+状态：**S1.1～S1.5 全部完成，D0 已冻结（放行 Stage 2 开工；T2 的 provider GREEN 仍阻塞于外部 P；非上线批准）**。本文细化[讨论稿](spec.md)，验证工作归入[实施计划](plan.md)的 T1～T9，门禁证据见[验证记录](validation.md)。以下记录和字段是设计，不是 `dev` 已交付的 API。[#4245 固定版本的受理说明](https://github.com/inclusionAI/Avernet/blob/c7187edcc99354f017f2e1a9bfcb3d6e88c15b96/apps/bcs/crates/services/bcs-dist-store/src/inbox/README.md)区分 input 文档、schedule、checkpoint 和 Inbox；现行 input 级 CAS 本身不能裁决不同 input 争用同一 Sid。
 
 ## 1. 受理：在 `ckpt:<sid>` 上安装一轮，而非另加 Session 锁
 
@@ -128,3 +128,35 @@ List 首页取得按授权群过滤、按 Tid 唯一的版本化快照，行、t
 **能力矩阵（provider 需求，P 依赖）：** 表达所选原子范围只需文档精确版本 CAS（`DocumentCas`：create/replace/patch）+ Stream 单调 append + ZSet + `RetainedLease`（model 测试体已提供，生产 provider 交付归 P/T2/T9）。缺位不降级为 Gateway 先查后写（§1 兜底条款仍然生效）。
 
 **结论：** 无未解决的接口冲突；两处已记录缺口（closure_ref 按 Task 物化、从未应用 Feed 许可跨 head）已指派 T4/T7，映射本身成立，不需要回改 S1.1～S1.3。剩余装配验证逐项：T2（P）——生产 `group_admission.rs` GroupRoundRepo、真实 provider GREEN；T4——`fsm_task_artifacts.sql` 双方言迁移、closure/冷证明按 Tid 转存、Blob pin/release、公共索引与游标物化；T6（P：ByRequest adapter）——Connector 严格 `CallAuthority`/SendProof、GetTask 完整产物校验→`admit_connector(Final)` 全链、request-id 反查扩展；T7（P：跨进程故障）——processor 接 GroupStart、统一停止屏障、task_feed 成对首次写许可、dispatch 目录回收+稳定游标、核实交接、Supervisor 装配；T9（P）——Singlebox 独立进程故障矩阵与容量验收。
+
+### S1.5 D0 冻结记录（Stage 1 收口）
+
+本节把 S1.5 门禁后的冻结事实固化为单一登记点。D0 冻结是**设计实施门槛**，不是上线批准；放行范围 = Stage 2（T2/T3/T4/T5/W）开工，其中 **T2 的 provider GREEN 与整个 Stage 2 退出仍 blocked 于外部 P**。全部命令/结果/限制台账见 [验证记录 S1.5 节](validation.md)。
+
+**冻结版本 pin：**
+
+| 面 | 冻结版本 / ref |
+| --- | --- |
+| `bcs-service-api` | **8.0.0**（7.1.0→8.0.0；+289 清单项、0 删除：`RunnerInput::GroupStart` + `port::repo::distributed::group_round`；树内消费者全部非穷尽，workspace all-targets check 绿；入树消费者审计见 S1.4） |
+| `bcs-dist-model` | **0.1.1**（0.1.0→0.1.1；+753 清单项、0 删除；旧格式 wire 回归 5 项真实通过） |
+| 联合版本基线 | #4245 dev 合入为 rebase 式提交序列，tip/mergeCommit `64a7afe3c64f88792d7f44b5f695da2ad0d865ae`；`origin/dev` 基线 `d806668442`（矩阵见 S1.4 节） |
+| 门禁工具链（仅记录，不改 CI 默认） | cargo-public-api **0.52.0**（CARGO_INSTALL_ROOT=<repo>/.superpowers/tools）+ nightly-**2025-11-30**（rustdoc JSON 配套） |
+
+**冻结参数（`RoundBudgetProfile::v1()`，service-api 8.0.0）：** 入站 8 MiB（与 `PHASE_ONE_MAX_INPUT_PAYLOAD_BYTES` 等值钉）、公开单帧 8 MiB、Feed 单事件 128 KiB、Feed 批 256 KiB、分页最多 100 行、签名游标有效期 300_000 ms（300 秒）；历史投影默认 0 条、非默认 ≤100 且计入公开帧预算（`validate_projection` 拒绝 0 行或超界，编不下则拒绝投影不截断）。S1.1 有界方案的 16/16/16/128 KiB 是**测试原型构造参数，不随 D0 转正为生产容量**。
+
+**明确未冻结（如实登记）：** 有界失败收尾的 failure-reason ≤1 KiB 值——S1.3 已验证“超限字节既不是停止证明也不进产物”的语义，但 1 KiB 这个数本身未冻；T6/T7 接入时按实际错误面定值并回填本表。
+
+**权限/撤权矩阵（`GroupRoundGrants::allows`，随 §5 冻结）：** New = `published && invoke`；Replay / Read / Subscribe = `read`；Cancel = `read && cancel`。撤权生效点沿用 §5/S1.2：首页与每次续页都重验当前 ACL，订阅在撤权通知时关闭，旧 cut/旧游标不能绕过撤权；下游 start/resend/continue 与 query/cancel 继续使用独立节点委托，不从入口 read 推导。
+
+**协议↔测试映射（原型级证明物；生产验收仍归 T 任务）：**
+
+| 协议决策 | 测试证明物（本仓库实际存在并运行绿） |
+| --- | --- |
+| §1 受理 CAS / owner 栅栏 / 定义目录 | `bcs-dist-store/tests/group_round_protocol`、`group_round_races`、`group_round_support/{lifecycle,reservation,retention}`、`bcs-service-api/tests/group_round_contract`、真实关节 `bcs-dist-store/tests/group_round_joint_mapping`（Fenced/CommitSeqConflict/ContentConflict 实证） |
+| §2 按消息定位、首次依据判等 | `group_round_protocol`（replay 向量）、`bcs-service-api/tests/group_round_vectors`、`group_round_contract` |
+| §3 归档先写、Completed 单次提交、双 Feed 许可 | `group_round_retention`、`group_round_feed`、`group_round_joint_mapping`（append→publish、AlreadyApplied、丢回包读回） |
+| §4 停止事实两分、有界失败（IO 面归 T6/T7） | `group_round_encoding`（超限屏障、digest 引用 pin）、`group_round_support/encoding` |
+| §5 快照 List + 签名游标 + 三层预算 | `group_round_cursor`、`group_round_support/{pagination,listing}`、`group_round_encoding`（B−1/B/B+1 真编码）、`group_round_support/encoding`、wire `bcs-dist-model/tests/group_round_wire` |
+| 集中合同 harness | `bcs-test-support/src/contract/distributed/group_round.rs`（`group_round_repo_contract_tests`）+ `bcs-dist-store/tests/conformance_group_round.rs` |
+
+**D0 冻结依据与边界：** S1.1～S1.4 逐项证据 + S1.5 全部门禁台账（受影响 729 绿、workspace check 绿、真实 API 差异门禁绿、全工作区 9616/3/74 且 3 项为预告的 host 基线红、R25 红 100% 为 dev 预存在且本分支唯一新增 trait 合规）。两个已指派合同缝（closure_ref 按 Task 物化 → T4/T7；未应用 Feed 许可跨 head → T7）与 deferred minors 不阻塞 D0，属 Stage 2+ 装配范围；R25.3 因基础设施中止的记录与等价证据见验证记录。真实 provider、跨进程恢复、生产默认值上线仍按 plan 归 T2/T9 等任务与单独授权。
