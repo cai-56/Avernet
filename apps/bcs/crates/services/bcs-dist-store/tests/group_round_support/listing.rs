@@ -13,7 +13,7 @@ impl Prototype {
         let mut result=vec![];
         for sid in sids {
             if let Some(e)=self.store.load(&sid).await? {
-                for r in records(&e.checkpoint.runner_state.value)? {
+                for r in records(runner(&e.checkpoint)?)? {
                     result.push(decode(r["accepted"]["input"]["key"].clone())?);
                 }
             }
@@ -27,7 +27,7 @@ impl Prototype {
         let mut result=vec![];
         for sid in sids {
             if let Some(e)=self.store.load(&sid).await? {
-                if records(&e.checkpoint.runner_state.value)?.iter().any(|r|
+                if records(runner(&e.checkpoint)?)?.iter().any(|r|
                     r["terminal"].is_null() && r["dispatched"] != true) { result.push(sid); }
             }
         }
@@ -35,7 +35,7 @@ impl Prototype {
     }
     pub async fn project(&self,sid:&Sid) -> Result<(),StoreError> {
         let e=self.store.load(sid).await?.ok_or_else(|| error("checkpoint_missing"))?;
-        let projection=json!({"seq":e.checkpoint.commit_seq.0,"state":e.checkpoint.runner_state.value});
+        let projection=json!({"seq":e.checkpoint.commit_seq.0,"state":runner(&e.checkpoint)?});
         let key=format!("projection:{}",sid.0);
         let old=self.document(&key).await?;
         if let Some((_,v))=&old {
@@ -67,7 +67,7 @@ impl Prototype {
             let Some(head)=head else { continue };
             let (_,projection)=self.document(&format!("projection:{}",sid.0)).await?
                 .ok_or_else(||dependency("projection_lag"))?;
-            if projection["seq"] != json!(head.commit_seq.0) || projection["state"] != head.runner_state.value {
+            if projection["seq"] != json!(head.commit_seq.0) || projection["state"] != *runner(head)? {
                 return Err(dependency("projection_lag"));
             }
             for r in records(&projection["state"])? {

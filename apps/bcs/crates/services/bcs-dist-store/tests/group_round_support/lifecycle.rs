@@ -11,7 +11,7 @@ impl Prototype {
     pub async fn dispatch(&self, key: &RoundKey) -> Result<(), StoreError> {
         self.validate(key)?;
         let a = self.acquired(&key.sid).await?;
-        let mut state = a.envelope.checkpoint.runner_state.value.clone();
+        let mut state = runner(&a.envelope.checkpoint)?.clone();
         let r = matching(&mut state, key)?;
         if !r["terminal"].is_null() { return Err(error("terminal_dispatch")); }
         r["dispatch_intent"] = json!(true);
@@ -19,7 +19,7 @@ impl Prototype {
         let content = json!({"key": key, "input": r["accepted"]["input"]});
         self.commit(a,state,"dispatch-intent").await?;
         let a=self.acquired(&key.sid).await?;
-        let mut state=a.envelope.checkpoint.runner_state.value.clone();
+        let mut state=runner(&a.envelope.checkpoint)?.clone();
         let r=matching(&mut state,key)?;
         match self.document(&sink).await? {
             Some((_, previous)) if previous != content => return Err(error("sink_conflict")),
@@ -32,7 +32,7 @@ impl Prototype {
     pub async fn dispatch_without_ack(&self, key: &RoundKey) -> Result<(), StoreError> {
         self.validate(key)?;
         let a = self.acquired(&key.sid).await?;
-        let mut state = a.envelope.checkpoint.runner_state.value.clone();
+        let mut state = runner(&a.envelope.checkpoint)?.clone();
         let r = matching(&mut state, key)?;
         if !r["terminal"].is_null() { return Err(error("terminal_dispatch")); }
         r["dispatch_intent"] = json!(true);
@@ -70,7 +70,7 @@ impl Prototype {
     pub async fn finish(&self, key: &RoundKey) -> Result<(), StoreError> {
         self.validate(key)?;
         let a = self.acquired(&key.sid).await?;
-        let mut state = a.envelope.checkpoint.runner_state.value.clone();
+        let mut state = runner(&a.envelope.checkpoint)?.clone();
         let previous=records(&state)?.iter().take_while(|r|
             r["accepted"]["input"]["key"]!=encode(key).unwrap())
             .filter_map(|r|r["feed_permission"]["snapshot"]["snapshot_event_id"].as_array().map(|_|r["feed_permission"]["snapshot"]["snapshot_event_id"].clone()))

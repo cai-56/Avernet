@@ -27,7 +27,7 @@ impl Prototype {
     pub async fn feed_permission(&self,key:&RoundKey)->Result<Value,StoreError> {
         self.validate(key)?;
         let e=self.store.load(&key.sid).await?.ok_or_else(||dependency("checkpoint_missing"))?;
-        let mut state=e.checkpoint.runner_state.value;
+        let mut state=runner(&e.checkpoint)?.clone();
         let record=matching(&mut state,key)?;
         if record["terminal"].is_null() || record["feed_permission"].is_null() { return Err(error("no_permission")); }
         Ok(record["feed_permission"].clone())

@@ -31,12 +31,23 @@ fn encode<T: serde::Serialize>(value: &T) -> Result<Value, StoreError> {
 fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, StoreError> {
     serde_json::from_value(value).map_err(|_| error("decode"))
 }
+/// Container identity for the prototype's multi-round record store. The real
+/// port ties runner state to exactly one active task; this fixture keeps all
+/// bounded round records in one state value instead.
+fn records_tid() -> Tid { Tid("s0042.records".into()) }
 fn initial() -> Checkpoint {
     Checkpoint { format_version: 1, commit_seq: CommitSeq(0), consumed: None,
-        tasks: Default::default(), runner_state: RunnerState { format_version: 1,
-            value: json!({"records": [], "generation": 0}) },
+        tasks: Default::default(), deadline_history: Default::default(),
+        runner_state: Some(TaskRunnerState { tid: records_tid(), state: RunnerState
+            { format_version: 1, value: json!({"records": [], "generation": 0}) } }),
         dispatch_seq: Default::default(), deadlines: vec![], view_drafts: Default::default(),
         last_event_id: None, outbox: None }
+}
+/// The record store lives in the checkpoint's runner state; absent state is an
+/// error here, never an empty store, so a decode gap cannot look like consent.
+fn runner(checkpoint: &Checkpoint) -> Result<&Value, StoreError> {
+    checkpoint.runner_state.as_ref().map(|r| &r.state.value)
+        .ok_or_else(|| error("runner_state_missing"))
 }
 fn expected_scope() -> TaskScope {
     TaskScope { tenant: TenantId("tenant".into()), principal: PrincipalId("caller".into()) }
@@ -110,15 +121,17 @@ impl Prototype {
         let mut next = a.envelope.checkpoint;
         let expected = next.commit_seq;
         next.commit_seq = CommitSeq(expected.0.checked_add(1).ok_or_else(|| error("overflow"))?);
-        next.runner_state.value = state;
+        next.runner_state.as_mut().map(|r| r.state.value = state)
+            .ok_or_else(|| error("runner_state_missing"))?;
         let id = CommitId(format!("{operation}-{}", next.commit_seq.0));
         let digest = Digest(serde_json::to_string(&next.runner_state).map_err(|_| error("encode"))?);
-        next.outbox = Some(CommittedBatch { commit_id: id.clone(), source_commit: next.commit_seq,
-            content_digest: digest.clone(), effects: vec![] });
+        next.outbox = Some(CommittedBatch { created_at: None, commit_id: id.clone(),
+            source_commit: next.commit_seq, content_digest: digest.clone(), effects: vec![] });
         if self.lose_commit.swap(false, std::sync::atomic::Ordering::SeqCst) {
             self.model.lose_next_response();
         }
-        match self.store.commit(CommitRequest { owner: a.ownership, expected_commit_seq: expected,
+        match self.store.commit(CommitRequest { purpose: CommitPurpose::Ordinary { control_revision: 0 },
+            owner: a.ownership, expected_commit_seq: expected,
             commit_id: id, content_digest: digest, candidate: next }).await? {
             CommitOutcome::Committed(_) | CommitOutcome::AlreadyCommitted(_) => Ok(()),
             _ => Err(dependency("commit_conflict")),
@@ -146,7 +159,7 @@ impl Prototype {
         for sid in registry.as_array().ok_or_else(|| error("registry"))? {
             let sid = Sid(sid.as_str().ok_or_else(|| error("sid"))?.into());
             if let Some(e) = self.store.load(&sid).await? {
-                for record in records(&e.checkpoint.runner_state.value)? {
+                for record in records(runner(&e.checkpoint)?)? {
                     let accepted: AcceptedRound = decode(record["accepted"].clone())?;
                     if accepted.request_id == request.request_id { return Ok(Some(accepted)); }
                 }
@@ -203,7 +216,7 @@ impl GroupRoundRepo for Prototype {
         tokio::task::yield_now().await;
         self.prepare(request).await?;
         let a = self.acquired(&request.input.key.sid).await?;
-        let state = a.envelope.checkpoint.runner_state.value.clone();
+        let state = runner(&a.envelope.checkpoint)?.clone();
         // A winner may have committed after the initial scope-wide lookup.
         for record in records(&state)? {
             let original: AcceptedRound = decode(record["accepted"].clone())?;
@@ -235,7 +248,7 @@ impl GroupRoundRepo for Prototype {
         if self.validate(key).is_err() { return Ok(None); }
         let Some(e) = self.store.load(&key.sid).await? else { return Ok(None) };
         let key_value = encode(key)?;
-        let Some(r) = records(&e.checkpoint.runner_state.value)?.iter()
+        let Some(r) = records(runner(&e.checkpoint)?)?.iter()
             .find(|r| r["accepted"]["input"]["key"] == key_value) else { return Ok(None) };
         let terminal: Option<TerminalProof> = decode(r["terminal"].clone())?;
         let result = if let Some(t) = &terminal {

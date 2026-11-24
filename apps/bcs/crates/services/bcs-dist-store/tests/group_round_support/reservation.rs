@@ -13,7 +13,7 @@ impl Prototype {
         self.validate(&request.input.key)?;
         self.prepare(request).await?;
         let snapshot=self.acquired(&request.input.key.sid).await?;
-        let state=&snapshot.envelope.checkpoint.runner_state.value;
+        let state=runner(&snapshot.envelope.checkpoint)?;
         if records(state)?.iter().any(|r|r["terminal"].is_null()) { return Err(dependency("busy")); }
         if state["generation"].as_u64().and_then(|v|v.checked_add(1))!=Some(request.input.key.generation.get()) {
             return Err(error("stale_generation"));
@@ -70,7 +70,7 @@ impl Prototype {
         // late acceptance with the reserved expected sequence. No expiry guess.
         if current.ownership.owner==reserved.snapshot.ownership.owner
             && current.envelope.checkpoint.commit_seq==reserved.snapshot.envelope.checkpoint.commit_seq {
-            let state=current.envelope.checkpoint.runner_state.value.clone();
+            let state=runner(&current.envelope.checkpoint)?.clone();
             self.commit(current,state,"abandon-fence").await?;
         }
         self.release_intent(reserved).await
@@ -83,7 +83,7 @@ impl Prototype {
         let path=format!("request:{}",request.request_id.0);
         let current=self.document(&path).await?.ok_or_else(||dependency("request_missing"))?;
         if current.0!=reserved.intent_version || current.1!=reserved.intent { return Err(error("abandoned_attempt")); }
-        let mut state=reserved.snapshot.envelope.checkpoint.runner_state.value.clone();
+        let mut state=runner(&reserved.snapshot.envelope.checkpoint)?.clone();
         state["generation"]=json!(request.input.key.generation.get());
         records_mut(&mut state)?.push(json!({"accepted":request,"terminal":null,
             "dispatch_intent":false,"dispatched":false,"append":false,"published":false}));
@@ -99,7 +99,7 @@ impl Prototype {
                     return Err(dependency("unresolved_conflict"));
                 }
                 self.release_intent(reserved).await?;
-                if records(&now.envelope.checkpoint.runner_state.value)?.iter().any(|r|r["terminal"].is_null()) {
+                if records(runner(&now.envelope.checkpoint)?)?.iter().any(|r|r["terminal"].is_null()) {
                     Ok(Admission::Busy)
                 } else { Err(error("stale_generation")) }
             }

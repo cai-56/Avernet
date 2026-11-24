@@ -18,8 +18,9 @@ fn store(model: &Arc<Model>) -> CoordinationStore {
 fn initial() -> Checkpoint {
     Checkpoint {
         format_version: 1, commit_seq: CommitSeq(0), consumed: None,
-        tasks: Default::default(),
-        runner_state: RunnerState { format_version: 1, value: json!({}) },
+        tasks: Default::default(), deadline_history: Default::default(),
+        runner_state: Some(TaskRunnerState { tid: Tid("s0042.prototype.task".into()),
+            state: RunnerState { format_version: 1, value: json!({}) } }),
         dispatch_seq: Default::default(), deadlines: vec![],
         view_drafts: Default::default(), last_event_id: None, outbox: None,
     }
@@ -53,15 +54,17 @@ fn candidate(a: &AcquiredSession, id: &str, tid: &str, generation: u64) -> Commi
     let expected = a.envelope.checkpoint.commit_seq;
     let mut next = a.envelope.checkpoint.clone();
     next.commit_seq = CommitSeq(expected.0 + 1);
-    next.runner_state.value = json!({"tid": tid, "generation": generation,
-        "accepted": true, "dispatch_pending": true});
+    next.runner_state = Some(TaskRunnerState { tid: Tid(tid.into()),
+        state: RunnerState { format_version: 1, value: json!({"tid": tid, "generation": generation,
+            "accepted": true, "dispatch_pending": true}) } });
     let commit_id = CommitId(id.into());
     let content_digest = Digest(format!("digest-{id}"));
-    next.outbox = Some(CommittedBatch {
+    next.outbox = Some(CommittedBatch { created_at: None,
         commit_id: commit_id.clone(), source_commit: next.commit_seq,
         content_digest: content_digest.clone(), effects: vec![],
     });
-    CommitRequest { owner: a.ownership.clone(), expected_commit_seq: expected,
+    CommitRequest { purpose: CommitPurpose::Ordinary { control_revision: 0 },
+        owner: a.ownership.clone(), expected_commit_seq: expected,
         commit_id, content_digest, candidate: next }
 }
 
@@ -97,8 +100,8 @@ async fn accepted_without_hint_is_readable_if_sid_is_already_known() {
     assert!(matches!(recovered.resolve_commit(&a.ownership, &request.commit_id,
         &request.content_digest).await.unwrap(), CommitResolution::Committed(_)));
     let loaded = recovered.load(&a.ownership.sid).await.unwrap().unwrap();
-    assert_eq!(loaded.checkpoint.runner_state.value["tid"], "task-a");
-    assert_eq!(loaded.checkpoint.runner_state.value["dispatch_pending"], true);
+    assert_eq!(loaded.checkpoint.runner_state.as_ref().unwrap().state.value["tid"], "task-a");
+    assert_eq!(loaded.checkpoint.runner_state.as_ref().unwrap().state.value["dispatch_pending"], true);
     // This does not prove discovery of an unknown Sid or actual Runner dispatch.
 }
 
@@ -130,7 +133,7 @@ async fn fresh_checkpoint_requires_owner_and_takeover_fences_old_writer() {
     s.retire(&lease).await.unwrap();
     let (_, next) = owner(&s, "worker-b", Some(1)).await;
     let b = acquire(&s, &next).await;
-    assert_eq!(b.envelope.checkpoint.runner_state.value["tid"], "task-a");
+    assert_eq!(b.envelope.checkpoint.runner_state.as_ref().unwrap().state.value["tid"], "task-a");
     assert_eq!(s.commit(candidate(&a, "late", "task-late", 1)).await.unwrap(), CommitOutcome::Fenced);
 }
 
