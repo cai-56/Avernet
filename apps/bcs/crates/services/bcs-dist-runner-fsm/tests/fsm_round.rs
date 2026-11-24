@@ -352,9 +352,8 @@ fn validate_rejects_unpublishable_workflows() {
     let not_final = workflow_of(vec![("start", &["a"], false), ("a", &["start"], false)]);
     let two_finals = workflow_of(vec![
         ("start", &["a", "b"], false),
-        ("a", &["x"], true),
-        ("b", &["x"], true),
-        ("x", &[], true),
+        ("a", &[], true),
+        ("b", &[], true),
     ]);
     let mut judge = workflow_of(vec![("start", &["final"], false), ("final", &[], true)]);
     judge.nodes.get_mut("start").unwrap().judge = Some(JudgePolicy {
