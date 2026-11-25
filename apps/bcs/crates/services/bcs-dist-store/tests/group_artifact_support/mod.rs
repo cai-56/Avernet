@@ -75,6 +75,32 @@ impl GroupFixture {
             budget,
         }
     }
+    /// Simulate T7's separately committed terminal authority, not archive IO.
+    pub async fn commit_terminal(&self, archive: &TaskFinalArchive, proof: &TerminalProof) {
+        use bcs_store_api::document::DocumentStorePlugin;
+        use bcs_service_api::port::repo::distributed::session::*;
+        let key = base::layout("test").ckpt(&archive.round.sid).unwrap();
+        let stored = self.inner.documents.read_document(&key).await.unwrap().unwrap();
+        let mut envelope: CheckpointEnvelope = serde_json::from_value(stored.value).unwrap();
+        envelope.checkpoint.commit_seq = proof.commit_seq;
+        envelope.checkpoint.outbox = None;
+        envelope.checkpoint.runner_state = Some(TaskRunnerState {
+            tid: archive.round.tid.clone(),
+            state: RunnerState { format_version: 1,
+                value: serde_json::json!({"group_terminal":proof}) },
+        });
+        envelope.checkpoint.tasks.push_back(TaskProgress {
+            steps: 0, tid: archive.round.tid.clone(), phase: TaskPhase::Done,
+            input: Payload::Inline(serde_json::Value::Null), result_ref: Some(proof.result_ref.clone()),
+            output_limits: PHASE_ONE_OUTPUT_LIMITS, output_usage: OutputUsage::default(),
+            publication: Default::default(), finalization: None,
+        });
+        self.inner.documents.create_document(&proof.closure_ref.key,
+            &serde_json::json!({"key":archive.round,"stopped":true})).await.unwrap();
+        self.inner.documents.replace_document(&key, stored.version,
+            &serde_json::to_value(envelope).unwrap()).await.unwrap();
+    }
+
     pub fn reopen(&self) -> GroupArtifactStore {
         GroupArtifactStore::new(
             self.inner.db.clone(),
@@ -194,13 +220,15 @@ pub fn proof_for(archive: &TaskFinalArchive, source: &EffectSource) -> TerminalP
     TerminalProof {
         schema_version: RoundSchemaVersion::V1,
         key: archive.round.clone(),
-        commit_id: source.commit.commit_id.clone(),
-        commit_seq: source.commit.sequence,
+        commit_id: CommitId(format!("terminal-{}", source.commit.commit_id.0)),
+        commit_seq: CommitSeq(source.commit.sequence.0 + 1),
         status: archive.record.status,
         result_ref: result_blob_reference(&archive.record).unwrap(),
         closure_ref: BlobRef {
-            key: "closure:probe".into(),
-            digest: Digest(format!("sha256:{}", "c".repeat(64))),
+            key: format!("closure:{}", archive.round.tid.0),
+            digest: bcs_dist_store::identity::digest_json(&serde_json::json!({
+                "key": archive.round, "stopped": true,
+            })),
         },
     }
 }

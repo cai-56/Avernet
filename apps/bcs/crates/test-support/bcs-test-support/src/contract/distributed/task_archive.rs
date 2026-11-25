@@ -29,6 +29,7 @@ pub async fn task_archive_repo_contract_tests(
     source: &bcs_service_api::port::repo::distributed::common::EffectSource,
     archive: &TaskFinalArchive,
     proof: &TerminalProof,
+    commit_terminal: impl Future<Output = ()>,
 ) -> ContractResult {
     let authorized = ArchiveGrants { read: true };
     let denied = ArchiveGrants { read: false };
@@ -141,6 +142,9 @@ pub async fn task_archive_repo_contract_tests(
         .await?;
     assert_eq!(page.iter().filter(|listed| *listed == tid).count(), 1);
 
+    // Archive completion cannot authorize a terminal proof on its own.
+    assert!(repo.confirm_terminal_proof(scope, group, tid, proof).await.is_err());
+    commit_terminal.await;
     // Full-field proof confirmation is idempotent; one changed field rejects.
     let mut forged = proof.clone();
     forged.commit_id = CommitId("forged".into());

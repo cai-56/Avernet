@@ -36,6 +36,7 @@ async fn conformance_task_archive_repo() {
         &source,
         &archive,
         &proof,
+        f.commit_terminal(&archive, &proof),
         )
     .await
     .unwrap();

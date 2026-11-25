@@ -324,6 +324,7 @@ async fn tombstone_survives_proof_and_result_deletion() {
     let source = f.commit(&archive).await;
     f.group.archive_final(source.clone(), archive.clone()).await.unwrap();
     let proof = proof_for(&archive, &source);
+    f.commit_terminal(&archive, &proof).await;
     f.group
         .confirm_terminal_proof(&scope(), &group(), &archive.round.tid, &proof)
         .await
@@ -508,6 +509,7 @@ async fn blob_fits_but_wire_overflows() {
         // The injected budget version is the one recorded, not the D0 default.
         assert_eq!(check.budget_version, budget.version);
         let proof = proof_for(&archive, &source);
+    f.commit_terminal(&archive, &proof).await;
         if fits {
             assert_eq!(
                 f.group
@@ -536,6 +538,7 @@ async fn compacted_proof_survives_hot_expiry() {
     let source_a = f.commit(&a).await;
     f.group.archive_final(source_a.clone(), a.clone()).await.unwrap();
     let proof_a = proof_for(&a, &source_a);
+    f.commit_terminal(&a, &proof_a).await;
     f.group
         .confirm_terminal_proof(&scope(), &group(), &a.round.tid, &proof_a)
         .await
@@ -556,6 +559,7 @@ async fn compacted_proof_survives_hot_expiry() {
     let b = task_archive(3, NonZeroU64::new(2).unwrap(), vec![text_part("b-out", 1, "B final text")]);
     let source_b = f.commit(&b).await;
     f.group.archive_final(source_b.clone(), b.clone()).await.unwrap();
+    f.commit_terminal(&b, &proof_for(&b, &source_b)).await;
     f.group
         .confirm_terminal_proof(&scope(), &group(), &b.round.tid, &proof_for(&b, &source_b))
         .await
@@ -700,6 +704,7 @@ async fn terminal_proof_requires_full_field_match() {
     let source = f.commit(&archive).await;
     f.group.archive_final(source.clone(), archive.clone()).await.unwrap();
     let proof = proof_for(&archive, &source);
+    f.commit_terminal(&archive, &proof).await;
     // Every field must match the committed archive exactly.
     let mut mismatched = proof.clone();
     mismatched.commit_id = CommitId("forged".into());
@@ -757,7 +762,7 @@ async fn terminal_proof_requires_full_field_match() {
         .await
         .is_err());
     let mut mismatched = proof.clone();
-    mismatched.commit_seq = CommitSeq(2);
+    mismatched.commit_seq = CommitSeq(proof.commit_seq.0 + 1);
     assert!(f
         .group
         .confirm_terminal_proof(&scope(), &group(), &archive.round.tid, &mismatched)

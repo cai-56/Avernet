@@ -85,6 +85,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub struct GroupArtifactStore {
     db: Arc<dyn DbPlugin>,
     verifier: EffectVerifier,
+    documents: Arc<dyn DocumentStorePlugin>,
+    layout: KeyLayout,
     namespace: String,
     namespace_hash: String,
     budget: ArchiveBudget,
@@ -110,7 +112,9 @@ impl GroupArtifactStore {
         let namespace_hash = object_hash(&namespace);
         Ok(Self {
             db,
-            verifier: EffectVerifier::new(documents, layout),
+            verifier: EffectVerifier::new(documents.clone(), layout.clone()),
+            documents,
+            layout,
             namespace,
             namespace_hash,
             budget,

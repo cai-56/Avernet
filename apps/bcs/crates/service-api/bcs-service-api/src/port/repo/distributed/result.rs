@@ -214,11 +214,15 @@ pub trait TaskArchiveRepo: Send + Sync {
         group: &GroupId,
         tid: &Tid,
     ) -> Result<IdempotentWrite, StoreError>;
-    /// Confirm T7's TerminalProof for one task: scope and all of
-    /// Tid/generation/commit_id/status/result_ref/digest must match the
-    /// committed archive exactly, and the saved projection must fit the frame
-    /// budget when the proof claims Completed — an overflowing projection can
-    /// only end in a bounded failure finale, never a public Completed.
+    /// Confirm T7's separately committed TerminalProof for one task. The
+    /// terminal commit must follow the archive-authorizing SaveResult commit;
+    /// their commit identities are deliberately different. Verify the exact
+    /// scope/Tid/generation/status/result reference against the archive AND
+    /// retained owner-fenced terminal authority, including the referenced
+    /// closure body and digest. An archive alone never authorizes this write.
+    /// The saved projection must fit when the proof claims Completed.
+    /// Retain the hot terminal authority and closure until cold confirmation
+    /// has been read back; identical confirmed retries need no hot state.
     async fn confirm_terminal_proof(
         &self,
         scope: &TaskScope,
