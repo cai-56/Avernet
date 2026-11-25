@@ -225,6 +225,14 @@ impl StoreGroupRoundAdmission {
             .read_document(&proof.closure_ref.key)
             .await
             .map_err(|e| from_read(&e))?;
+        // A concurrent writer's document must be this proof's exact closure
+        // bytes; anything else never satisfies this window, independent of
+        // the later confirm-side verification.
+        if let Some(retained) = &retained_closure
+            && bcs_dist_encoding::digest_json(&retained.value).0 != proof.closure_ref.digest.0
+        {
+            return Err(invalid("terminal_closure_digest"));
+        }
         if retained_closure.is_none() {
             match self.documents.create_document(&proof.closure_ref.key, &closure).await {
                 Ok(bcs_store_api::WriteOutcome::Applied { .. }) => {}
@@ -745,10 +753,10 @@ impl GroupRoundRepo for StoreGroupRoundAdmission {
             if row.request.input.key != *key {
                 return Ok(None);
             }
-            let (terminal, result) = self
-                .confirmed_round_view(&license, &key)
-                .await
-                .unwrap_or((None, None));
+            // Read errors from the authoritative proof/archive surface
+            // as errors (the port's own contract); they never downgrade
+            // the round to a terminal-less public view.
+            let (terminal, result) = self.confirmed_round_view(&license, &key).await?;
             return Ok(Some(GroupRoundView {
                 accepted: row.request.clone(),
                 terminal,
