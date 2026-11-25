@@ -20,6 +20,7 @@ from agentclaw.community.adapters.http.openapi_v1.contracts import (
     BotIdPath,
     Deleted,
     Envelope,
+    PageParams,
     PageParamsDep,
 )
 from agentclaw.community.adapters.http.openapi_v1.engine_runtime.sessions.schemas import (
@@ -77,6 +78,7 @@ from agentclaw.community.core.engine_runtime.errors import (
     EngineResourceNotFoundError,
     EngineUpstreamError,
 )
+from agentclaw.community.core.engine_runtime.models import BotFacts
 from agentclaw.community.core.engine_runtime.session_key import SessionKeyCodecRegistry
 from agentclaw.community.core.resources.service import FileTooLargeError
 from agentclaw.community.core.runtime_binding.models import RuntimeBindingRequest
@@ -180,6 +182,15 @@ async def list_sessions(
         mapped = [_map_session(d) for d in _as_list(friend_result)]
         total, items = _page(mapped, page, reported=friend_result.get("total"))
         return page_envelope(total, items, request)
+    return await list_operator_sessions(request, relay, bot_id, owner_id, facts, stage, page, params, device_uuid)
+
+
+async def list_operator_sessions(
+    request: Request, relay: EngineRuntimeRelayProtocol, bot_id: str, owner_id: str,
+    facts: BotFacts, stage: RuntimeStage, page: PageParams, params: dict[str, Any],
+    device_uuid: str | None = None,
+) -> Envelope[SessionPage]:
+    """Read and shape one page on an already-authorized operator runtime."""
     result = await relay.call(
         bot_id=bot_id,
         owner_id=owner_id,
@@ -902,8 +913,8 @@ async def list_session_messages(
         relay=relay, friendships=friendships, expert=expert, request=request,
         bot_id=bot_id, user_id=user_id, owner_id=owner_id, friend_user_id=f_user_id, stage=stage, device_uuid=device_uuid,
     )
-    _require_within_depth(page)
     if facts is None:
+        _require_within_depth(page)
         window = _history_window(page)
         try:
             friend_result = await expert.list_owned_chat_session_messages(
@@ -919,6 +930,16 @@ async def list_session_messages(
             mapped, page, reported=friend_result.get("total")
         )
         return page_envelope(total, items, request)
+    return await list_operator_messages(request, relay, codecs, bot_id, owner_id, facts, stage, session_id, page, device_uuid)
+
+
+async def list_operator_messages(
+    request: Request, relay: EngineRuntimeRelayProtocol, codecs: SessionKeyCodecRegistry,
+    bot_id: str, owner_id: str, facts: BotFacts, stage: RuntimeStage, session_id: str,
+    page: PageParams, device_uuid: str | None = None,
+) -> Envelope[MessagePage]:
+    """Read and shape an already-authorized operator's bounded history page."""
+    _require_within_depth(page)
     result = await relay.call(
         bot_id=bot_id,
         owner_id=owner_id,
