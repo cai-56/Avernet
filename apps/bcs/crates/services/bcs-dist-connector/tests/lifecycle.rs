@@ -215,7 +215,7 @@ async fn an_agent_without_subscribe_is_followed_by_polling() {
     rig.agent.on_task(found(TaskStatus::Working, json!({"task": {"id": "rt-77c2"}})));
     rig.agent.on_task(found(TaskStatus::Working, json!({"task": {"id": "rt-77c2"}})));
     // Plan T6: a Completed read publishes only a verified complete result.
-rig.agent.on_task(found(TaskStatus::Completed, json!({"state": "completed", "artifacts": [{"artifactId": "a-1", "parts": [{"text": "done"}]}]})));
+    rig.agent.on_task(found(TaskStatus::Completed, json!({"state": "completed", "artifacts": [{"artifactId": "a-1", "parts": [{"text": "done"}]}]})));
     let _running = rig.start();
     until("the call ends", || async { rig.phase().await == "ended" }).await;
     // An unchanged snapshot is reported once.

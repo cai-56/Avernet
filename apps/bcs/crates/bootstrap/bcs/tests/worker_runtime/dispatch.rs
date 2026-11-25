@@ -10,7 +10,6 @@ use std::{num::NonZeroU32, time::Duration};
 
 
 /// Fixture send proof: the durable proof written with a send intent. The
-/// Fixture send proof: the durable proof written with a send intent. The
 /// store persists and returns it; contents only matter to connector
 /// takeover decisions, which construct their own via the rules.
 fn proof(operation: &SendOperation) -> SendProof {

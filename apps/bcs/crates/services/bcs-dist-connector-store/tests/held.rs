@@ -23,6 +23,28 @@ fn invalid(code: &str) -> HolderError {
 }
 
 #[tokio::test]
+async fn a_send_proof_that_does_not_match_the_intent_is_refused() {
+    // Plan T6: the durable proof is written with the intent it belongs to —
+    // an input proof (or a request id that says something else) must never
+    // be recorded as the proof of a start, nor the other way around.
+    let (store, _worker, mut held) = held().await;
+    assert_eq!(
+        held.begin_send(start_op(), proof(&input_op(1))).await,
+        Err(invalid("send_proof_mismatch")),
+        "an input proof never vouches for a start"
+    );
+    assert_eq!(held.begin_send(input_op(1), proof(&start_op())).await, Err(invalid("send_proof_mismatch")));
+    // Nothing was written: the document is untouched and the start intent
+    // alone still records nothing.
+    let (_doc, version) = stored(&store).await;
+    assert_eq!(version, 1_000_000_000, "a refused proof writes nothing");
+    assert_eq!(held.view().execution.send_proof, None);
+    // The matching proof still writes normally.
+    held.begin_send(start_op(), proof(&start_op())).await.unwrap();
+    assert!(held.view().execution.send_proof.is_some());
+}
+
+#[tokio::test]
 async fn one_call_from_send_to_end() {
     let (store, _worker, mut held) = held().await;
     let base = 1_000_000_000;

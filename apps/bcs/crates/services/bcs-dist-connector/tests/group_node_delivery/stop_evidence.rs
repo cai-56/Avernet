@@ -136,6 +136,59 @@ async fn normal_stream_final_requires_complete_result() {
 }
 
 // --------------------------------------------------------------------------
+// T6 case 7b (review round 1): the recovery's term is the dispatch
+// deadline. When it is exhausted with no verified complete result in
+// sight, the call closes with a bounded `result_incomplete` failure and
+// the proven stop fact stays durable — read- and replayable — while no
+// product Final ever appears.
+// --------------------------------------------------------------------------
+
+#[tokio::test]
+async fn result_incomplete_close_keeps_the_proven_stop_fact() {
+    let agent = Arc::new(GrantedAgent::all(Arc::new(ScriptedAgent::default())));
+    let rig = rig_with(agent).await;
+    let mut spec = node_spec("n2", 1);
+    // The guarantee window ended before the stop fact was ever observed:
+    // no recovery can hope to finish inside it.
+    spec.deadline = TimestampMillis(NOW - 1_000);
+    let did = spec.did.clone();
+    let stream = rig.agent.inner.start_stream();
+    rig.rig.worker.create_spec(spec).await;
+    rig.rig.worker.notify_did(&did).await;
+    let running = rig.start();
+    until("accepted", || async { rig.phase(&did).await == "accepted" }).await;
+
+    // The agent completes with no product in the frame. The stop fact is
+    // recorded, but its recovery has no task answer to verify (the fixture
+    // answers nothing) and no term left on the dispatch clock.
+    stream.send(event(AgentEventKind::Snapshot, empty_completed())).unwrap();
+    until("the deadline closes the call", || async { rig.phase(&did).await == "ended" }).await;
+
+    let doc = rig.doc(&did).await;
+    assert_eq!(doc["execution"]["phase"], "ended");
+    assert_eq!(doc["execution"]["outcome"], "failed", "a bounded failure, never a fabricated completion");
+    let events = rig.inbox_of(&did).await;
+    let kinds: Vec<&str> = events.iter().map(|e| kind_name(&e.kind)).collect();
+    assert_eq!(kinds, vec!["snapshot", "error"], "{kinds:?}");
+    // The stop fact itself stays durable and readable.
+    assert_eq!(state_of(&events[0]), "completed", "the proven stop fact survives the close");
+    // The bounded failure names exactly what is missing.
+    match &events[1].payload {
+        Payload::Inline(value) => {
+            assert_eq!(value["state"], "failed");
+            assert_eq!(value["code"], "result_incomplete", "bounded result-incomplete business failure");
+        }
+        other => panic!("{other:?}"),
+    }
+    // No product Final was ever admitted.
+    assert!(
+        events.iter().all(|event| !matches!(event.kind, AgentEventKind::Final)),
+        "no Final without a verified complete result"
+    );
+    running.task.abort();
+}
+
+// --------------------------------------------------------------------------
 // T6 case 7: the stream's tail is lost after half a result; the connector
 // recovers the whole artifact set from the complete task read, and the one
 // Final is reported once under its stable identity.

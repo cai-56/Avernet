@@ -230,7 +230,7 @@ fn sent_policy_follows_declared_capabilities() {
         resume_events: false,
         cancel: false,
         isolated_memory: false,
-    persistent_dedupe: false,
+        persistent_dedupe: false,
     };
     // No query and no dedupe: the call stays unresolved, whatever the proof.
     assert_eq!(rules.uncertain_start(&none, &upheld), UncertainSend::Unresolved);
