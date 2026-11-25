@@ -110,6 +110,7 @@ fn spec(workflow: &StateMachineDefinition) -> SessionSpec {
                     resume_events: true,
                     cancel: true,
                     isolated_memory: true,
+                    persistent_dedupe: true,
                 },
             })
             .collect(),

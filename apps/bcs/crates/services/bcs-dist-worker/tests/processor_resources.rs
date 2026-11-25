@@ -542,6 +542,7 @@ async fn inadmissible_physical_profile_or_binding_never_creates_a_task() {
                     resume_events: true,
                     cancel: true,
                     isolated_memory: true,
+                    persistent_dedupe: true,
                 },
             });
         } else {

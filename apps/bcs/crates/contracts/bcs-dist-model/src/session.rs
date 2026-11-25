@@ -38,6 +38,14 @@ pub struct DownstreamCapabilities {
     /// so publication gates reject it rather than inferring it.
     #[serde(default)]
     pub isolated_memory: bool,
+    /// Negotiated persistent dedupe (0.1.3, plan T6): the target durably
+    /// guarantees, for a recorded proof's guarantee window, that re-sending
+    /// a request id it already accepted returns the same task instead of
+    /// running a second one. `idempotent_start`/`idempotent_input` alone are
+    /// only declared idempotency without that guarantee, and a strict source
+    /// must not resend on them. Fail-closed serde default like the others.
+    #[serde(default)]
+    pub persistent_dedupe: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

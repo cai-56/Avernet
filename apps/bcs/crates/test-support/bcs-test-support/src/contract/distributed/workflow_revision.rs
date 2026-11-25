@@ -113,6 +113,7 @@ fn bindings(manifest: &str) -> Vec<ParticipantBinding> {
                 resume_events: true,
                 cancel: true,
                 isolated_memory: true,
+                persistent_dedupe: true,
             },
         })
         .collect()

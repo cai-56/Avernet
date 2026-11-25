@@ -93,6 +93,7 @@ fn participant(node: &str) -> ParticipantBinding {
             resume_events: true,
             cancel: true,
             isolated_memory: true,
+            persistent_dedupe: true,
         },
     }
 }
