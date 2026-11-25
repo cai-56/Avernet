@@ -611,6 +611,30 @@ impl StoreGroupRoundAdmission {
         snapshot: AcquiredSession,
         row: Option<(Version, GroupRequestRow)>,
     ) -> Result<Admission, StoreError> {
+        // Plan T7 slice 3: the directory-reclaim side registers
+        // `directory_retired` in the sealed runner state (an exact-version
+        // checkpoint CAS) before removing a Sid's discovery rows. New
+        // generations of a retired Sid never install — the session needs a
+        // new context. Only the install path is gated: requests already
+        // answered by their own first identity (Expired rows, licensed
+        // replays for a round accepted before the retirement) keep their
+        // tombstone/recovery answers.
+        if snapshot
+            .envelope
+            .checkpoint
+            .runner_state
+            .as_ref()
+            .is_some_and(|state| {
+                state
+                    .state
+                    .value
+                    .get("directory_retired")
+                    .and_then(|marker| marker.as_bool())
+                    == Some(true)
+            })
+        {
+            return Ok(Admission::Conflict);
+        }
         let row_key = self.row_key(request)?;
         let head = snapshot.envelope.checkpoint.commit_seq.0;
         let owner = snapshot.ownership.owner.clone();
