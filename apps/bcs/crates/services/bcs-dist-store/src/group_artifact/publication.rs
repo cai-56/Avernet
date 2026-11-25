@@ -146,6 +146,7 @@ impl GroupArtifactStore {
         }
     }
 
+
     /// Re-derive a round's whole publication from the durable register of
     /// its session: the delivery identities in stable order, the complete
     /// ordered public history and the ordered artifact parts — plus the
@@ -195,35 +196,13 @@ impl GroupArtifactStore {
                 history.push(event.clone());
                 if let OutputBody::Artifact {
                     artifact_id,
-                    update: ArtifactUpdate::Upsert { content },
+                    update,
                     ..
                 } = &event.body
                 {
-                    let part = match content {
-                        Payload::Inline(value) => match value {
-                            serde_json::Value::String(text) => {
-                                RoundPart::Text { text: text.clone() }
-                            }
-                            other => RoundPart::Data { data: other.clone() },
-                        },
-                        // Digest-reference shells stay in the frames; the
-                        // public projection restores them by dereference.
-                        Payload::Ref(_) => continue,
-                    };
-                    match artifacts
-                        .iter_mut()
-                        .find(|part| part.artifact_id == *artifact_id)
-                    {
-                        Some(existing) => existing.part = part,
-                        None => artifacts.push(ArtifactPart {
-                            artifact_id: artifact_id.clone(),
-                            order: NonZeroU32::new(
-                                u32::try_from(artifacts.len() + 1)
-                                    .map_err(|_| invalid("archive_part_count"))?,
-                            )
-                            .ok_or_else(|| invalid("archive_part_count"))?,
-                            part,
-                        }),
+                    match amend_part(&mut artifacts, artifact_id, update) {
+                        Ok(()) => {}
+                        Err(error) => return Err(error),
                     }
                 }
             }
@@ -239,4 +218,67 @@ impl GroupArtifactStore {
             archive_json,
         })
     }
+}
+
+/// The store's own derivation of the feed's per-artifact update rule —
+/// the verification side never imports the worker's derivation. An
+/// `Upsert` replaces the part content, an `AppendText` appends its string
+/// delta to an existing text part (or starts the part from the delta). A
+/// sealed frame cannot append onto non-text content (`append_requires_text`
+/// in the shared projection) and a `Payload::Ref` frame stays a digest
+/// reference in the history — so those cases only keep this mirror
+/// deterministic, never inventing content for the public projection to
+/// restore elsewhere.
+fn amend_part(
+    artifacts: &mut Vec<ArtifactPart>,
+    artifact_id: &ArtifactId,
+    update: &ArtifactUpdate,
+) -> Result<(), StoreError> {
+    let index = artifacts
+        .iter()
+        .position(|part| part.artifact_id == *artifact_id);
+    let next_order = |len: usize| -> Result<NonZeroU32, StoreError> {
+        NonZeroU32::new(u32::try_from(len + 1).map_err(|_| invalid("archive_part_count"))?)
+            .ok_or_else(|| invalid("archive_part_count"))
+    };
+    match update {
+        ArtifactUpdate::Upsert { content } => {
+            let Payload::Inline(value) = content else {
+                return Ok(());
+            };
+            let part = match value {
+                serde_json::Value::String(text) => RoundPart::Text { text: text.clone() },
+                other => RoundPart::Data { data: other.clone() },
+            };
+            match index {
+                Some(position) => artifacts[position].part = part,
+                None => artifacts.push(ArtifactPart {
+                    artifact_id: artifact_id.clone(),
+                    order: next_order(artifacts.len())?,
+                    part,
+                }),
+            }
+        }
+        ArtifactUpdate::AppendText { delta } => {
+            let Payload::Inline(serde_json::Value::String(delta)) = delta else {
+                return Ok(());
+            };
+            match index {
+                Some(position) => match &mut artifacts[position].part {
+                    RoundPart::Text { text } => text.push_str(delta),
+                    RoundPart::Data { .. } => {
+                        artifacts[position].part = RoundPart::Text {
+                            text: delta.clone(),
+                        }
+                    }
+                },
+                None => artifacts.push(ArtifactPart {
+                    artifact_id: artifact_id.clone(),
+                    order: next_order(artifacts.len())?,
+                    part: RoundPart::Text { text: delta.clone() },
+                }),
+            }
+        }
+    }
+    Ok(())
 }

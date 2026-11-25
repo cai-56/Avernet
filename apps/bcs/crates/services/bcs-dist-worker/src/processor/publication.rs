@@ -64,38 +64,11 @@ pub(super) fn sealed_round_publication(
             history.push(event.clone());
             if let OutputBody::Artifact {
                 artifact_id,
-                update: ArtifactUpdate::Upsert { content },
+                update,
                 ..
             } = &event.body
             {
-                let part = match content {
-                    Payload::Inline(value) => match value {
-                        serde_json::Value::String(text) => {
-                            RoundPart::Text { text: text.clone() }
-                        }
-                        other => RoundPart::Data { data: other.clone() },
-                    },
-                    // Digest-reference shells stay in the frames; the public
-                    // projection restores them by deref, not by an invented
-                    // inline part.
-                    Payload::Ref(_) => continue,
-                };
-                match artifacts
-                    .iter_mut()
-                    .find(|part| part.artifact_id == *artifact_id)
-                {
-                    // An Upsert replaces the content; the part keeps its
-                    // first-appearance order (never renumbered by storage).
-                    Some(existing) => existing.part = part,
-                    None => artifacts.push(ArtifactPart {
-                        artifact_id: artifact_id.clone(),
-                        order: std::num::NonZeroU32::new(
-                            u32::try_from(artifacts.len() + 1).ok()?,
-                        )
-                        .expect("bounded artifact count"),
-                        part,
-                    }),
-                }
+                amend_part(&mut artifacts, artifact_id, update)?;
             }
         }
     }
@@ -107,6 +80,71 @@ pub(super) fn sealed_round_publication(
         history,
         artifacts,
     })
+}
+
+/// Amend the ordered parts with the feed's own per-artifact update rule: an
+/// `Upsert` replaces the part content, an `AppendText` appends its string
+/// delta to an existing text part (or starts the part from the delta,
+/// exactly as the shared display projection creates a fresh unit for a
+/// first append). Digest-reference (`Payload::Ref`) frames stay in the
+/// history — the public projection restores them by deref, never as an
+/// invented inline part — and appending onto non-text content is not a
+/// sealable frame (`append_requires_text` in the shared projection), so
+/// the defensive revision below only keeps both derivations of this rule
+/// bit-identically deterministic.
+pub(super) fn amend_part(
+    artifacts: &mut Vec<ArtifactPart>,
+    artifact_id: &ArtifactId,
+    update: &ArtifactUpdate,
+) -> Option<()> {
+    let index = artifacts
+        .iter()
+        .position(|part| part.artifact_id == *artifact_id);
+    let next_order = |len: usize| -> Option<std::num::NonZeroU32> {
+        std::num::NonZeroU32::new(u32::try_from(len + 1).ok()?)
+    };
+    match update {
+        ArtifactUpdate::Upsert { content } => {
+            let Payload::Inline(value) = content else {
+                return Some(());
+            };
+            let part = match value {
+                serde_json::Value::String(text) => RoundPart::Text { text: text.clone() },
+                other => RoundPart::Data { data: other.clone() },
+            };
+            match index {
+                // An Upsert replaces the content; the part keeps its
+                // first-appearance order (never renumbered by storage).
+                Some(position) => artifacts[position].part = part,
+                None => artifacts.push(ArtifactPart {
+                    artifact_id: artifact_id.clone(),
+                    order: next_order(artifacts.len())?,
+                    part,
+                }),
+            }
+        }
+        ArtifactUpdate::AppendText { delta } => {
+            let Payload::Inline(serde_json::Value::String(delta)) = delta else {
+                return Some(());
+            };
+            match index {
+                Some(position) => match &mut artifacts[position].part {
+                    RoundPart::Text { text } => text.push_str(delta),
+                    RoundPart::Data { .. } => {
+                        artifacts[position].part = RoundPart::Text {
+                            text: delta.clone(),
+                        }
+                    }
+                },
+                None => artifacts.push(ArtifactPart {
+                    artifact_id: artifact_id.clone(),
+                    order: next_order(artifacts.len())?,
+                    part: RoundPart::Text { text: delta.clone() },
+                }),
+            }
+        }
+    }
+    Some(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
