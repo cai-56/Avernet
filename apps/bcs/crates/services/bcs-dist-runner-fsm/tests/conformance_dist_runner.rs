@@ -109,6 +109,7 @@ fn spec(workflow: &StateMachineDefinition) -> SessionSpec {
                     subscribe: true,
                     resume_events: true,
                     cancel: true,
+                    isolated_memory: true,
                 },
             })
             .collect(),

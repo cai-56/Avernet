@@ -226,6 +226,7 @@ pub fn spec() -> DispatchSpec {
             subscribe: true,
             resume_events: true,
             cancel: true,
+            isolated_memory: true,
         },
         request: Payload::Inline(serde_json::json!({"prompt":"hello"})),
         deadline: TimestampMillis(60000),

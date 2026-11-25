@@ -402,6 +402,7 @@ pub fn dispatch_spec(did: &Did) -> DispatchSpec {
             subscribe: true,
             resume_events: false,
             cancel: true,
+            isolated_memory: false,
         },
         request: Payload::Inline(serde_json::json!({"parts": [{"text": "compare"}]})),
         deadline: TimestampMillis(NOW + 300_000),

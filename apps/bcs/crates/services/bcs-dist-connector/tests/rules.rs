@@ -204,6 +204,7 @@ fn sent_policy_follows_declared_capabilities() {
         subscribe: false,
         resume_events: false,
         cancel: false,
+        isolated_memory: false,
     };
     assert_eq!(rules.uncertain_start(&none), UncertainSend::Unresolved);
     assert_eq!(rules.uncertain_input(&none), UncertainSend::Unresolved);

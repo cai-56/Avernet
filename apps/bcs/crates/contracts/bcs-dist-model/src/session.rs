@@ -31,6 +31,13 @@ pub struct DownstreamCapabilities {
     pub subscribe: bool,
     pub resume_events: bool,
     pub cancel: bool,
+    /// Memory-isolation evidence for the bound target (0.1.2): the target
+    /// operates in a verified isolated memory domain, or shared global memory
+    /// is disabled. Fail-closed serde default: a payload written without the
+    /// field (0.1.1 and earlier) reads as `false` — isolation unverified —
+    /// so publication gates reject it rather than inferring it.
+    #[serde(default)]
+    pub isolated_memory: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

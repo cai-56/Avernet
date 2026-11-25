@@ -14,6 +14,7 @@ pub fn caps() -> DownstreamCapabilities {
         subscribe: true,
         resume_events: false,
         cancel: true,
+        isolated_memory: false,
     }
 }
 

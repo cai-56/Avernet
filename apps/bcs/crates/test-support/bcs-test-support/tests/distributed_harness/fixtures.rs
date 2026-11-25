@@ -211,6 +211,7 @@ pub fn capabilities() -> DownstreamCapabilities {
         subscribe: true,
         resume_events: true,
         cancel: true,
+        isolated_memory: true,
     }
 }
 
