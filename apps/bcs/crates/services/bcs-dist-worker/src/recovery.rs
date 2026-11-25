@@ -136,6 +136,23 @@ impl WorkerRuntime {
                     .scans
                     .get_mut(&claim.shard)
                     .and_then(|s| s.queue.pop_front())
+                    .or_else(|| {
+                        // A deferred reacquire is pending work of its own:
+                        // when the shard's pending index has nothing left to
+                        // enumerate, due retries still re-drive their
+                        // sessions — the publication follower lane (plan T7
+                        // slice 2) relies on this cadence after a retired
+                        // round leaves undelivered obligations.
+                        let due = state
+                            .retries
+                            .iter()
+                            .filter(|(_, (retry_claim, at))| {
+                                retry_claim.shard == claim.shard && *at <= Instant::now()
+                            })
+                            .map(|(sid, _)| sid.clone())
+                            .next();
+                        due
+                    })
             };
             let Some(sid) = sid else { break };
             let skip = {

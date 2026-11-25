@@ -30,6 +30,7 @@ use bcs_dist_store::{
     group_admission::{GroupAdmissionConfig, StoreGroupRoundAdmission},
     layout::KeyLayout,
 };
+use bcs_service_api::port::repo::distributed::common::SessionOwnership;
 use bcs_service_api::port::repo::distributed::ownership::*;
 use bcs_store_api::document::DocumentStorePlugin;
 use std::{
@@ -426,6 +427,30 @@ pub fn strict_spec() -> SessionSpec {
         },
     }];
     spec
+}
+
+/// The killed Worker generation's local hand-off: the quiescent resident
+/// session is released exactly as a real crash's successor would find it,
+/// so the acquisition machinery (deferred retries, pending scans) can
+/// re-claim the work the durable publication register still owns.
+pub async fn kill_generation(world: &Arc<RoundWorld>) {
+    let claim = world
+        .f
+        .coordination
+        .current(ShardId(1))
+        .await
+        .unwrap()
+        .expect("shard 1 claim")
+        .claim;
+    let _ = world
+        .f
+        .runtime
+        .release_session(&SessionOwnership {
+            sid: sid(),
+            shard: ShardId(1),
+            owner: claim.owner,
+        })
+        .await;
 }
 
 /// Drives the inbox/scheduling runtime and then the processor, the same

@@ -660,6 +660,37 @@ impl WorkerRuntime {
     /// Newly acquired sessions are Recovering, even if their outbox is empty.
     /// The embedding processor must reconcile persisted effects and acknowledge
     /// completion before begin_round can accept new input.
+    /// In-place succession after an out-of-band fenced writer replaced the
+    /// session's sealed envelope (plan T7 slice 2: the strict rounds terminal
+    /// CAS): reinstall the durable successor acquisition under the SAME
+    /// ownership — fresh envelope, Recovering phase, pending effects from
+    /// the persisted batch — exactly as a successor processor generation
+    /// would have acquired it.
+    pub(crate) fn refresh_local_reacquire(
+        &self,
+        owner: &SessionOwnership,
+        acquired: AcquiredSession,
+    ) -> Result<(), RuntimeError> {
+        let mut state = self.state()?;
+        let Some(session) = state.sessions.get_mut(&owner.sid) else {
+            return Err(err("session_not_active"));
+        };
+        if session.acquired.ownership != *owner {
+            return Err(err("session_owner_changed"));
+        }
+        let pending = acquired
+            .envelope
+            .checkpoint
+            .outbox
+            .as_ref()
+            .map_or(0, |batch| batch.effects.len() as u64);
+        session.acquired = acquired;
+        session.phase = Phase::Recovering;
+        session.pending_effects = pending;
+        session.pending_schedule = false;
+        Ok(())
+    }
+
     pub fn acquired_sessions(&self) -> Result<Vec<AcquiredSession>, RuntimeError> {
         Ok(self
             .state()?
@@ -872,8 +903,13 @@ impl WorkerRuntime {
     }
     /// Release only quiescent local state. This never removes persistent pending
     /// work or changes ownership; a later scan can recover it again if required.
+    ///
+    /// The publication follower lane (plan T7 slice 2): a released session
+    /// whose durable register still holds undelivered feed obligations
+    /// keeps a deferred reacquire — the register is pending work, and the
+    /// bounded publisher's retry cadence must survive the release.
     pub async fn release_session(&self, owner: &SessionOwnership) -> Result<(), RuntimeError> {
-        {
+        let publications_pending = {
             let mut state = self.state()?;
             let s = state
                 .sessions
@@ -888,7 +924,12 @@ impl WorkerRuntime {
             }
             s.phase = Phase::Releasing;
             s.drain_retry_at = Instant::now() + self.config.check_interval;
-        }
+            !s.acquired
+                .envelope
+                .checkpoint
+                .feed_publications
+                .is_empty()
+        };
         let feed = self
             .feeds
             .lock()
@@ -912,6 +953,22 @@ impl WorkerRuntime {
             session.drain_retry_at = Instant::now() + self.config.check_interval;
         }
         self.bounded(self.sessions.release_local(owner)).await?;
+        if publications_pending
+            && let Some(claim) = self
+                .state()
+                .ok()
+                .and_then(|state| state.shards.get(&owner.shard).cloned())
+        {
+            let mut state = self.state()?;
+            if state.retries.contains_key(&owner.sid)
+                || state.retries.len() < self.config.max_active_sessions
+            {
+                state.retries.insert(
+                    owner.sid.clone(),
+                    (claim, Instant::now() + self.config.check_interval),
+                );
+            }
+        }
         let mut state = self.state()?;
         if state
             .sessions
