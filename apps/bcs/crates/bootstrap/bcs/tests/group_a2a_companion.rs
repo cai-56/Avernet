@@ -90,7 +90,6 @@ fn minimal_host(
         directory: Arc::new(Catalog),
         policy: Arc::new(AllowPolicy),
         downstream: DownstreamJournal::new(),
-        held_call_recovery: Arc::new(HeldCalls::default()),
         peers: Arc::new(Peers::default()),
     }
 }
@@ -382,12 +381,6 @@ async fn published_two_node_group_survives_takeover() {
             "the canceled round keeps occupying its identity: {readmit:?}"
         );
 
-        // The delayed-contract recorder was never touched by any lane.
-        assert!(
-            world.held_calls.as_vec().is_empty(),
-            "D3/D8 recovery calls stay unused: {:?}",
-            world.held_calls.as_vec()
-        );
     })
     .await;
 }

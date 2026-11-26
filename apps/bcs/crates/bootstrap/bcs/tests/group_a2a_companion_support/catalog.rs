@@ -1,7 +1,7 @@
 //! Host fixtures of the published group: the two-node workflow, its
-//! frozen definitions, the D0 policy, the in-process peer transport, the
-//! delayed-contract recorder, and the fast-stop-deadline variant used by
-//! the quarantine vector. (Shared items come from `super::*`.)
+//! frozen definitions, the D0 policy, the in-process peer transport, and
+//! the fast-stop-deadline variant used by the quarantine vector. (Shared
+//! items come from `super::*`.)
 use super::*;
 // ---------------------------------------------------------------------------
 // The published group catalog: a two-node workflow, its frozen definition,
@@ -275,40 +275,5 @@ impl bcs_service_api::port::dist_runtime::DistWorkerPeerPort for Peers {
             })?;
         let application = bcs_app_dist_runtime::WorkerRuntimeApplication::new(runtime);
         DistWorkerRuntimeService::handoff_done(&application, source, claim, id).await
-    }
-}
-
-/// The delayed-contract recorder (D3/D8): nothing in the current lane may
-/// call it; the companion asserts the journal stays empty.
-#[derive(Default)]
-pub struct HeldCalls(Mutex<Vec<String>>);
-
-impl HeldCalls {
-    pub fn as_vec(&self) -> Vec<String> {
-        self.0.lock().unwrap().clone()
-    }
-}
-
-#[async_trait]
-impl bcs_dist_connector::delayed::HeldCallRecovery for HeldCalls {
-    async fn repost_held(
-        &self,
-        dead: &Instance,
-        _: bcs_service_api::port::repo::distributed::common::PageRequest,
-    ) -> Result<bcs_service_api::port::repo::distributed::common::Page<Did>, bcs_service_api::port::repo::distributed::common::StoreError> {
-        self.0.lock().unwrap().push(format!("repost:{}", dead.incarnation));
-        Err(bcs_service_api::port::repo::distributed::common::StoreError::NotApplied {
-            code: "delayed_contract".into(),
-        })
-    }
-    async fn release(
-        &self,
-        did: &Did,
-        _: &Holder,
-    ) -> Result<(), bcs_service_api::port::repo::distributed::common::StoreError> {
-        self.0.lock().unwrap().push(format!("release:{}", did.0));
-        Err(bcs_service_api::port::repo::distributed::common::StoreError::NotApplied {
-            code: "delayed_contract".into(),
-        })
     }
 }

@@ -16,9 +16,8 @@
 //! - **Opt-in only.** `[group_a2a] enabled` defaults to false: no route
 //!   mounts and no existing route changes while the surface is closed.
 //! - **Composition-root discipline.** Real group directory, grant policy,
-//!   downstream agent transport, held-call recovery and worker peer
-//!   transport are injected here; handlers only ever see application
-//!   services, never repos.
+//!   downstream agent transport and worker peer transport are injected
+//!   here; handlers only ever see application services, never repos.
 //!
 //! Lifecycle note (recorded): the assembly itself spawns nothing. The host
 //! drives the joint heartbeats through [`GroupA2aRoles::tick`] (and starts/
@@ -98,17 +97,13 @@ impl GroupA2aProvider {
 }
 
 /// Host-supplied roles the composition root injects (never exposed to
-/// handlers): the real group directory, the D0 host-registered grant policy,
-/// the downstream A2A agent transport, the delayed held-call recovery
-/// contract, and the Worker peer transport of cross-worker handoff.
+/// handlers): the real group directory, the D0 host-registered grant
+/// policy, the downstream A2A agent transport, and the Worker peer
+/// transport of cross-worker handoff.
 pub struct GroupA2aHost {
     pub directory: Arc<dyn bcs_service_api::port::dist_agent::DistGroupDirectoryPort>,
     pub policy: Arc<dyn bcs_service_api::application::dist_gateway::GroupGrantPolicy>,
     pub downstream: Arc<dyn DistAgentClientPort>,
-    /// Delayed contract D3/D8 seam. No production implementation exists
-    /// (nothing calls it in the current lane); the companion injects a
-    /// recording fixture and asserts it stays unused.
-    pub held_call_recovery: Arc<dyn bcs_dist_connector::delayed::HeldCallRecovery>,
     /// Worker peer transport of `DistWorkerPeerPort` handoffs. Same-process
     /// wiring registers the in-process peer map; a production cross-process
     /// transport is part of the blocked(P) delivery.
@@ -154,10 +149,6 @@ pub struct GroupA2aRoles {
     pub directory: Arc<dyn bcs_service_api::port::dist_agent::DistGroupDirectoryPort>,
     pub policy: Arc<dyn bcs_service_api::application::dist_gateway::GroupGrantPolicy>,
     pub downstream: Arc<dyn DistAgentClientPort>,
-    /// The host-assembled D3 re-hint provider (mounted only in the fully
-    /// supervised configuration; the Supervisor-disabled control group has
-    /// `None` and must not recover a crashed connector).
-    pub held_recovery: Option<Arc<AssemblyHeldRecovery>>,
     pub shards: Vec<ShardId>,
     /// The coordination-plane layout: session-spec keys (`layout.spec(sid)`)
     /// are where a published group's durable session document is seeded.
@@ -505,7 +496,6 @@ pub async fn assemble_inprocess(
             agent: host.downstream.clone(),
             membership: coordination.clone(),
             blobs: archive.clone(),
-            recovery: host.held_call_recovery.clone(),
             rules: Arc::new(bcs_dist_connector::rules::DistConnectorRules),
         },
     )
@@ -542,17 +532,6 @@ pub async fn assemble_inprocess(
         )
         .map_err(assembly_err)?,
     );
-    let held_recovery = if config.supervisor_enabled {
-        Some(Arc::new(AssemblyHeldRecovery::new(
-            dispatch.clone(),
-            layout.clone(),
-            provider.zset.clone(),
-            Arc::new(now_ms),
-            connector_instance.clone(),
-        )))
-    } else {
-        None
-    };
     let discovery = Arc::new(bcs_app_dist_gateway::GroupDiscovery::new(
         host.directory.clone(),
         host.policy.clone(),
@@ -583,7 +562,6 @@ pub async fn assemble_inprocess(
             directory: host.directory,
             policy: host.policy,
             downstream: host.downstream,
-            held_recovery,
             shards,
             layout,
         },
@@ -593,122 +571,6 @@ pub async fn assemble_inprocess(
 
 fn now_ms() -> TimestampMillis {
     SystemClock.now()
-}
-
-/// Host-assembled delayed contract D3: "re-post the held dispatches of a
-/// dead Connector" — by the crate's own contract nothing in the current
-/// loops calls it, so the joint assembly owns the invocation. This is the
-/// same-process re-hint leg of the crash matrix (the real cross-process
-/// matrices stay blocked(P)); it reads the REAL held index of the dead
-/// incarnation and re-hints through the REAL dispatch notify — the
-/// successor's claim dedupes and the remote executes exactly once.
-pub struct AssemblyHeldRecovery {
-    dispatch: Arc<StoreDispatch>,
-    layout: KeyLayout,
-    zset: Arc<dyn bcs_store_api::zset::ZSetStorePlugin>,
-    now: Arc<dyn Fn() -> TimestampMillis + Send + Sync>,
-    /// Connector incarnations the host declared dead (same-process halt:
-    /// the host states the crash itself; the cross-process liveness-driven
-    /// declaration belongs to the blocked(P) matrices).
-    dead_watch: std::sync::Mutex<Vec<Instance>>,
-}
-
-
-impl AssemblyHeldRecovery {
-    pub fn new(
-        dispatch: Arc<StoreDispatch>,
-        layout: KeyLayout,
-        zset: Arc<dyn bcs_store_api::zset::ZSetStorePlugin>,
-        now: Arc<dyn Fn() -> TimestampMillis + Send + Sync>,
-        connector: Instance,
-    ) -> Self {
-        Self {
-            dispatch,
-            layout,
-            zset,
-            now,
-            dead_watch: std::sync::Mutex::new(vec![connector]),
-        }
-    }
-    /// The host declares a Connector incarnation dead (the same-process
-    /// halt). Until the held index is reposted, later ticks keep retrying.
-    pub fn retire_connector(&self, dead: Instance) {
-        self.dead_watch.lock().expect("dead_watch").push(dead);
-    }
-}
-
-#[async_trait::async_trait]
-impl bcs_dist_connector::delayed::HeldCallRecovery for AssemblyHeldRecovery {
-    async fn repost_held(
-        &self,
-        dead: &Instance,
-        page: bcs_service_api::port::repo::distributed::common::PageRequest,
-    ) -> Result<
-        bcs_service_api::port::repo::distributed::common::Page<bcs_dist_model::Did>,
-        StoreError,
-    > {
-        let key = self.layout.held(dead).map_err(|e| StoreError::Invalid {
-            code: format!("{e}"),
-        })?;
-        let entries = self
-            .zset
-            .range(
-                &key,
-                &bcs_store_api::zset::ZSetRange {
-                    min: std::ops::Bound::Unbounded,
-                    max: std::ops::Bound::Unbounded,
-                    after: None,
-                    limit: page.limit,
-                },
-            )
-            .await
-            .map_err(|e| StoreError::NotApplied { code: format!("{e}") })?;
-        let mut dids: Vec<bcs_dist_model::Did> =
-            entries.iter().map(|e| bcs_dist_model::Did(e.member.clone())).collect();
-        for did in &dids {
-            // Rescue = re-arm, not deliver: the held dispatch of a dead
-            // holder is re-registered as DUE in the authoritative dispatch
-            // schedule (the store reports the current claimant state and
-            // re-arms `due` under the exact revision observed). The WAKE
-            // is the DispatchSupervisor's: its scan discovers the due
-            // entry, confirms the holder's liveness as Dead and posts
-            // the notify — the successor then claims from the command
-            // stream with the recorded send proof, and connector rules
-            // decide re-send vs. dedupe. Ended dispatches are not armed.
-            let record = match bcs_service_api::port::repo::distributed::dispatch::DispatchControlPort::get(
-                &*self.dispatch, did,
-            )
-            .await
-            {
-                Ok(Some(record)) => record,
-                _ => continue,
-            };
-            if matches!(record.view.execution.phase, bcs_dist_model::DispatchPhase::Ended) {
-                continue;
-            }
-            let _ = bcs_service_api::port::repo::distributed::dispatch::DispatchControlPort::reschedule(
-                &*self.dispatch,
-                did,
-                record.revision,
-                (self.now)(),
-            )
-            .await;
-        }
-        dids.sort();
-        Ok(bcs_service_api::port::repo::distributed::common::Page { items: dids, next: None })
-    }
-    async fn release(
-        &self,
-        did: &bcs_dist_model::Did,
-        _holder: &bcs_dist_model::Holder,
-    ) -> Result<(), StoreError> {
-        // D8 stays unwired in this assembly (the plan's own note: D8 is not
-        // a premise of this acceptance). The recorder asserts non-use.
-        let _ = did;
-        Err(StoreError::NotApplied {
-            code: "delayed_d8_host_unwired".into(),
-        })
-    }
 }
 
 /// The joint admission binding that follows shard-lease rotation
@@ -853,13 +715,16 @@ pub struct GroupTickReport {
 impl GroupA2aRoles {
     /// One bounded host heartbeat of the SHARED joint machinery: inbox
     /// repair/discovery per shard, one restricted dispatch-directory
-    /// reclaim batch per shard, the Dispatch Supervisor pass over the
-    /// shards, and the dead-Connector held-index rescue pass. Worker
-    /// heartbeat/runtime/processor ticks belong to the live Worker
-    /// incarnations (this assembly's original plus any successors the
-    /// host registers); the host drives those alongside this tick. The
-    /// assembly spawns nothing — the host owns pacing so crash vectors
-    /// can stop drives deterministically.
+    /// reclaim batch per shard, and the Dispatch Supervisor pass over the
+    /// shards. Worker heartbeat/runtime/processor ticks belong to the live
+    /// Worker incarnations (this assembly's original plus any successors
+    /// the host registers); the host drives those alongside this tick.
+    /// The assembly spawns nothing — the host owns pacing so crash
+    /// vectors can stop drives deterministically. The dead-Connector
+    /// wake needs no host rescue here: the supervisor's own directory
+    /// scan re-hints every open (held) dispatch each pass, and a live
+    /// successor Connector takes the call once membership answers Dead
+    /// (the delayed.rs contract note on the dev stream).
     pub async fn joint_tick(&self) -> GroupTickReport {
         let mut report = GroupTickReport::default();
         for shard in &self.shards {
@@ -878,14 +743,6 @@ impl GroupA2aRoles {
             let mut supervisor = supervisor.lock().await;
             report.supervisor = Some(supervisor.tick().await);
         }
-        // Dead-Connector held-call rescue (delayed contract D3, host-owned
-        // by its own crate note): re-arms the dispatches a declared-dead
-        // incarnation still holds into the authoritative dispatch sched
-        // so the SUPERVISOR scan discovers them and posts the notify
-        // (the wake attribution stays with the DispatchSupervisor
-        // assembly the plan names). The Supervisor-disabled control
-        // assembly mounts no provider and must not recover.
-        self.repost_dead_connector_hints().await;
         report
     }
 
@@ -894,42 +751,6 @@ impl GroupA2aRoles {
     pub fn register_worker_leaser(&self, instance: &bcs_dist_model::Instance) {
         self.rounds_binding.register_leaser(instance);
     }
-
-    /// One host supervision pass over the declared-dead Connector
-    /// incarnations: each gets its held index reposted through the real
-    /// dispatch notify (delayed contract D3, host-owned). Public so
-    /// companion drives can bound it explicitly.
-    pub async fn repost_dead_connector_hints(&self) {
-        let Some(recovery) = &self.held_recovery else {
-            return;
-        };
-        use bcs_service_api::port::repo::distributed::ownership::MembershipPort as _;
-        let dead: Vec<Instance> = {
-            let mut watch = recovery.dead_watch.lock().expect("dead_watch");
-            if watch.is_empty() {
-                return;
-            }
-            std::mem::take(&mut *watch)
-        };
-        for instance in &dead {
-            if matches!(
-                self.coordination.liveness(instance).await,
-                Ok(bcs_service_api::port::repo::distributed::ownership::Liveness::Dead)
-            ) {
-                use bcs_dist_connector::delayed::HeldCallRecovery as _;
-                let _ = recovery
-                    .repost_held(
-                        instance,
-                        bcs_service_api::port::repo::distributed::common::PageRequest {
-                            after: None,
-                            limit: std::num::NonZeroU32::new(64).expect("limit"),
-                        },
-                    )
-                    .await;
-            }
-        }
-    }
-
 }
 
 fn empty_checkpoint() -> bcs_service_api::port::repo::distributed::session::Checkpoint {

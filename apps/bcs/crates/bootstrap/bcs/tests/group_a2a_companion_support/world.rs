@@ -18,7 +18,6 @@ pub struct CompanionWorld {
     pub model: Arc<Model>,
     pub journal: Arc<DownstreamJournal>,
     pub peers: Arc<Peers>,
-    pub held_calls: Arc<HeldCalls>,
     pub workers: Mutex<Vec<WorkerHandle>>,
     /// The injected host directory: the publication seed resolves the
     /// group through the SAME seam the assembly mounts (different
@@ -38,10 +37,9 @@ impl CompanionWorld {
 
     /// Full real assembly over the in-process Model store ports, a temp
     /// SQLite archive pair, the two-node catalog, the D0 policy, the
-    /// downstream journal, the in-process peers and the delayed-contract
-    /// recorder. The session document of the group is seeded through the
-    /// provider's own document port — the durable write a publication
-    /// service owns in a production world.
+    /// downstream journal and the in-process peers. The session document
+    /// of the group is seeded through the provider's own document port —
+    /// the durable write a publication service owns in a production world.
     pub async fn assemble(config: GroupA2aConfig) -> Arc<Self> {
         Self::assemble_with_parts(config, DownstreamJournal::new(), Arc::new(Catalog)).await
     }
@@ -53,7 +51,6 @@ impl CompanionWorld {
     ) -> Arc<Self> {
         let model = Arc::new(Model::default());
         let peers = Arc::new(Peers::default());
-        let held_calls = Arc::new(HeldCalls::default());
         let provider = GroupA2aProvider {
             kv: model.clone(),
             documents: model.clone(),
@@ -67,7 +64,6 @@ impl CompanionWorld {
             directory: directory.clone(),
             policy: Arc::new(AllowPolicy),
             downstream: journal.clone(),
-            held_call_recovery: held_calls.clone(),
             peers: peers.clone(),
         };
         let archive = tempfile::tempdir().expect("temp archive dir");
@@ -85,7 +81,6 @@ impl CompanionWorld {
             model,
             journal,
             peers,
-            held_calls,
             workers: Mutex::new(vec![]),
             directory: std::sync::Mutex::new(directory.clone()),
         });
@@ -249,32 +244,23 @@ impl CompanionWorld {
         })
     }
 
-    /// Declares the assembly-mounted Connector incarnation halted (host
-    /// statement of the in-process crash the cross-process matrices express
-    /// through liveness) and starts its successor — the host supervision
-    /// act the recovery pass rides on.
+    /// Starts the successor Connector incarnation on the same durable
+    /// joints after the predecessor's in-process crash: the predecessor's
+    /// run loop is aborted and its membership goes unanswered, so the
+    /// SUPERVISOR's own open-dispatch scan finds the held call, Dead
+    /// liveness answers, and the wake is entirely the supervisor's — no
+    /// host rescue seam in between (the delayed.rs contract note).
     pub async fn successor_after_connector_death(
         self: &Arc<Self>,
         name: &str,
     ) -> (tokio::task::JoinHandle<()>, bcs_dist_connector::ConnectorEngine) {
-        let dead = {
-            bcs_service_api::port::dist_runtime::DistRuntimeControlPort::snapshot(
-                &self.assembly.roles.connector,
-            )
-            .await
-            .expect("connector snapshot")
-            .instance
-        };
-        if let Some(recovery) = &self.assembly.roles.held_recovery {
-            recovery.retire_connector(dead);
-        }
         self.connect_successor(name)
     }
 
     /// Starts a successor Connector incarnation on the same durable joints
-    /// (queue, inbox, membership, archive) with the same downstream journal
-    /// and delayed-contract recorder: the successor inherits everything
-    /// except the dead incarnation's identity.
+    /// (queue, inbox, membership, archive) with the same downstream journal:
+    /// the successor inherits everything except the dead incarnation's
+    /// identity.
     pub fn connect_successor(
         self: &Arc<Self>,
         name: &str,
@@ -298,7 +284,6 @@ impl CompanionWorld {
                 agent: roles.downstream.clone(),
                 membership: roles.coordination.clone(),
                 blobs: roles.archive.clone(),
-                recovery: self.held_calls.clone(),
                 rules: Arc::new(bcs_dist_connector::rules::DistConnectorRules),
             },
         )

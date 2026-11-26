@@ -121,8 +121,8 @@ pub fn node_did(tid: &Tid, generation: u64, node: &str) -> Did {
 
 // ---------------------------------------------------------------------------
 // Submodules by responsibility (CI 1000-line file limit):
-// catalog — the host fixtures of the published group (workflows, D0 policy,
-//           peers/held-call recorders, and the fast-deadline variant);
+// catalog — the host fixtures of the published group (workflows, D0
+//           policy, the in-process peer transport, fast-deadline variant);
 // journal — the controllable downstream A2A ports;
 // world    — the assembled CompanionWorld around the generic roles.
 // ---------------------------------------------------------------------------
@@ -130,6 +130,6 @@ mod catalog;
 mod journal;
 mod world;
 
-pub use catalog::{AllowPolicy, Catalog, FastDeadlineCatalog, HeldCalls, Peers};
+pub use catalog::{AllowPolicy, Catalog, FastDeadlineCatalog, Peers};
 pub use journal::{DownstreamJournal, JournalPlan};
 pub use world::CompanionWorld;
