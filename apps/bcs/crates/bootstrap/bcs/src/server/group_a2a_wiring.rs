@@ -133,6 +133,9 @@ pub struct GroupA2aRoles {
     /// rebound on rotation (crash takeovers). All call sites use the
     /// `GroupRoundRepo` surface.
     pub rounds: Arc<dyn GroupRoundRepo>,
+    /// The concrete binding behind `rounds` (held for the leaser registry
+    /// a host extends when it spawns successor Workers).
+    pub rounds_binding: Arc<RebindingRoundAdmission>,
     /// The mounted strict-round admission seam of the Gateway
     /// (`with_rounds`) plus the licensed admit entry the group surface uses.
     pub gateway_admission: Arc<bcs_dist_worker::WorkerTaskAdmission>,
@@ -344,9 +347,12 @@ pub async fn assemble_inprocess(
         .iter()
         .map(|id| ShardId(*id))
         .collect::<Vec<_>>();
-    if shards.is_empty() {
+    // Single-shard scope: the strict round admission binding follows ONE
+    // shard record (config `shards[0]`); a multi-shard `[group_a2a]` needs
+    // one assembly per shard — the host mounts those separately (P-time).
+    if shards.len() != 1 {
         return Err(GroupA2aWiringError::Startup(
-            "group A2A assembly requires at least one shard",
+            "group A2A assembly currently serves exactly one shard: `[group_a2a].shards` must have one id",
         ));
     }
     let runtime = bcs_dist_worker::WorkerRuntime::start(
@@ -406,11 +412,16 @@ pub async fn assemble_inprocess(
         }
     };
     let rebinding_first = rebinding_build(claim).map_err(assembly_err)?;
-    let rounds: Arc<dyn GroupRoundRepo> = Arc::new(RebindingRoundAdmission {
+    let rounds_binding = Arc::new(RebindingRoundAdmission {
         coordination: coordination.clone(),
+        shard: shards[0],
+        leasers: std::sync::Mutex::new(std::collections::BTreeSet::from_iter(
+            std::iter::once(runtime.instance().incarnation.clone()),
+        )),
         state: tokio::sync::RwLock::new(Arc::new(rebinding_first)),
         rebuild: Box::new(rebinding_build),
     });
+    let rounds: Arc<dyn GroupRoundRepo> = rounds_binding.clone();
     // The strict seam (plan T9 wiring item b): the Gateway admission and
     // the Worker processor both consume the same licensed round repo.
     let gateway_admission = Arc::new(bcs_dist_worker::WorkerTaskAdmission::with_rounds(
@@ -530,7 +541,7 @@ pub async fn assemble_inprocess(
             dispatch.clone(),
             layout.clone(),
             provider.zset.clone(),
-            PoolId(namespace.to_string()),
+            Arc::new(now_ms),
             connector_instance.clone(),
         )))
     } else {
@@ -555,6 +566,7 @@ pub async fn assemble_inprocess(
             archive,
             artifacts,
             rounds,
+            rounds_binding,
             gateway_admission,
             runtime,
             processor,
@@ -588,28 +600,27 @@ pub struct AssemblyHeldRecovery {
     dispatch: Arc<StoreDispatch>,
     layout: KeyLayout,
     zset: Arc<dyn bcs_store_api::zset::ZSetStorePlugin>,
-    pool: PoolId,
+    now: Arc<dyn Fn() -> TimestampMillis + Send + Sync>,
     /// Connector incarnations the host declared dead (same-process halt:
     /// the host states the crash itself; the cross-process liveness-driven
     /// declaration belongs to the blocked(P) matrices).
     dead_watch: std::sync::Mutex<Vec<Instance>>,
 }
 
-use bcs_service_api::port::repo::distributed::dispatch::DispatchControlPort as _;
 
 impl AssemblyHeldRecovery {
     pub fn new(
         dispatch: Arc<StoreDispatch>,
         layout: KeyLayout,
         zset: Arc<dyn bcs_store_api::zset::ZSetStorePlugin>,
-        pool: PoolId,
+        now: Arc<dyn Fn() -> TimestampMillis + Send + Sync>,
         connector: Instance,
     ) -> Self {
         Self {
             dispatch,
             layout,
             zset,
-            pool,
+            now,
             dead_watch: std::sync::Mutex::new(vec![connector]),
         }
     }
@@ -649,10 +660,33 @@ impl bcs_dist_connector::delayed::HeldCallRecovery for AssemblyHeldRecovery {
         let mut dids: Vec<bcs_dist_model::Did> =
             entries.iter().map(|e| bcs_dist_model::Did(e.member.clone())).collect();
         for did in &dids {
-            // Re-hint the dead holder's dispatch: the successor's claim
-            // goes through the upstart-fence CAS and the recorded send
-            // proof; connector rules decide re-send vs. dedupe.
-            let _ = self.dispatch.notify(&self.pool, did).await;
+            // Rescue = re-arm, not deliver: the held dispatch of a dead
+            // holder is re-registered as DUE in the authoritative dispatch
+            // schedule (the store reports the current claimant state and
+            // re-arms `due` under the exact revision observed). The WAKE
+            // is the DispatchSupervisor's: its scan discovers the due
+            // entry, confirms the holder's liveness as Dead and posts
+            // the notify — the successor then claims from the command
+            // stream with the recorded send proof, and connector rules
+            // decide re-send vs. dedupe. Ended dispatches are not armed.
+            let record = match bcs_service_api::port::repo::distributed::dispatch::DispatchControlPort::get(
+                &*self.dispatch, did,
+            )
+            .await
+            {
+                Ok(Some(record)) => record,
+                _ => continue,
+            };
+            if matches!(record.view.execution.phase, bcs_dist_model::DispatchPhase::Ended) {
+                continue;
+            }
+            let _ = bcs_service_api::port::repo::distributed::dispatch::DispatchControlPort::reschedule(
+                &*self.dispatch,
+                did,
+                record.revision,
+                (self.now)(),
+            )
+            .await;
         }
         dids.sort();
         Ok(bcs_service_api::port::repo::distributed::common::Page { items: dids, next: None })
@@ -683,6 +717,14 @@ impl bcs_dist_connector::delayed::HeldCallRecovery for AssemblyHeldRecovery {
 /// and untouched — only the in-process binding moves.
 pub struct RebindingRoundAdmission {
     coordination: Arc<CoordinationStore>,
+    /// The one shard this binding follows: `[group_a2a.shards[0]]` (the
+    /// assembly validates the single-shard scope up front, so this is
+    /// captured once and never guessed).
+    shard: ShardId,
+    /// Worker incarnations of THIS host that may hold the shard lease. A
+    /// record held by anyone else fences the admit out — this host never
+    /// rides a foreign epoch.
+    leasers: std::sync::Mutex<std::collections::BTreeSet<String>>,
     state: tokio::sync::RwLock<Arc<StoreGroupRoundAdmission>>,
     rebuild:
         Box<dyn Fn(ShardClaim) -> Result<StoreGroupRoundAdmission, GroupA2aWiringError> + Send + Sync>,
@@ -691,15 +733,37 @@ pub struct RebindingRoundAdmission {
 
 
 impl RebindingRoundAdmission {
+    /// Registers one more Worker incarnation of this host as a legal shard
+    /// lessee (a successor spawning after a crash of the previous holder).
+    pub fn register_leaser(&self, instance: &bcs_dist_model::Instance) {
+        self.leasers
+            .lock()
+            .expect("rebind leasers")
+            .insert(instance.incarnation.clone());
+    }
     async fn rebind(&self) -> Result<(), StoreError> {
         let mut state = self.state.write().await;
-        let shard = state_shard_of();
         let record = self
             .coordination
-            .current(shard)
+            .current(self.shard)
             .await
             .map_err(|e| StoreError::NotApplied { code: e.to_string() })?
             .ok_or_else(|| StoreError::NotApplied { code: "shard_unclaimed".into() })?;
+        // Holder verification: the binding only follows a lease this host
+        // actually holds. A claim by an unregistered holder (a foreign
+        // process or a misconfigured duplicate) fences the admit out — the
+        // caller sees the original `strict_session_fenced` error and
+        // never writes round state under someone else's epoch.
+        let ours = self
+            .leasers
+            .lock()
+            .expect("rebind leasers")
+            .contains(&record.claim.owner.instance.incarnation);
+        if !ours {
+            return Err(StoreError::NotApplied {
+                code: "strict_session_fenced".into(),
+            });
+        }
         let rebuilt = (self.rebuild)(record.claim)
             .map_err(|e| StoreError::NotApplied { code: e.to_string() })?;
         *state = Arc::new(rebuilt);
@@ -712,11 +776,7 @@ use bcs_service_api::port::repo::distributed::group_round::{
     GroupRequestIdentity, GroupRequestRecord, GroupRoundRepo, GroupRoundView, GroupStartRequest,
 };
 
-fn state_shard_of() -> ShardId {
-    // The admission pins exactly one shard claim; the current record of
-    // that shard is the only binding this wrapper follows.
-    ShardId(1)
-}
+
 
 fn is_fenced(error: &StoreError) -> bool {
     matches!(
@@ -785,18 +845,18 @@ pub struct GroupTickReport {
 }
 
 impl GroupA2aRoles {
-    /// The bounded host heartbeat of the joint roles: one heartbeat, one
-    /// runtime tick, one processor tick, one supervisor pass over the
-    /// shards, and one bounded reclaim batch per shard while the shard
-    /// record exists. The assembly spawns nothing; the host owns pacing so
-    /// crash vectors can stop drives deterministically.
-    pub async fn tick(&self) -> GroupTickReport {
+    /// One bounded host heartbeat of the SHARED joint machinery: inbox
+    /// repair/discovery per shard, one restricted dispatch-directory
+    /// reclaim batch per shard, the Dispatch Supervisor pass over the
+    /// shards, and the dead-Connector held-index rescue pass. Worker
+    /// heartbeat/runtime/processor ticks belong to the live Worker
+    /// incarnations (this assembly's original plus any successors the
+    /// host registers); the host drives those alongside this tick. The
+    /// assembly spawns nothing — the host owns pacing so crash vectors
+    /// can stop drives deterministically.
+    pub async fn joint_tick(&self) -> GroupTickReport {
         let mut report = GroupTickReport::default();
         for shard in &self.shards {
-            let _ = self.runtime.heartbeat().await;
-            if let Err(error) = self.runtime.tick().await {
-                report.worker.push(error.code);
-            }
             let _ = self.inbox.repair(*shard).await;
             let _ = self.inbox.discover(*shard).await;
             // The bounded reclaim batch of ended dispatch entries (T7's
@@ -808,20 +868,25 @@ impl GroupA2aRoles {
                 Err(_) => report.worker.push("reclaim_unavailable".to_string()),
             }
         }
-        if let Err(error) = self.processor.tick().await {
-            report.worker.push(error.code);
-        }
         if let Some(supervisor) = &self.supervisor {
             let mut supervisor = supervisor.lock().await;
             report.supervisor = Some(supervisor.tick().await);
         }
-        // Dead-Connector held-call re-hint (delayed contract D3, host-owned
-        // by its own crate note): a member whose membership expired while
-        // holding calls gets its held index reposted through the real
-        // dispatch notify. The Supervisor-disabled control assembly mounts
-        // no provider and must not recover.
+        // Dead-Connector held-call rescue (delayed contract D3, host-owned
+        // by its own crate note): re-arms the dispatches a declared-dead
+        // incarnation still holds into the authoritative dispatch sched
+        // so the SUPERVISOR scan discovers them and posts the notify
+        // (the wake attribution stays with the DispatchSupervisor
+        // assembly the plan names). The Supervisor-disabled control
+        // assembly mounts no provider and must not recover.
         self.repost_dead_connector_hints().await;
         report
+    }
+
+    /// Registers a successor Worker incarnation of this host: it becomes a
+    /// legal shard lessee whose claim the round binding will follow.
+    pub fn register_worker_leaser(&self, instance: &bcs_dist_model::Instance) {
+        self.rounds_binding.register_leaser(instance);
     }
 
     /// One host supervision pass over the declared-dead Connector

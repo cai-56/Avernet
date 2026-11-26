@@ -107,6 +107,73 @@ async fn entrance_closed_keeps_existing_routes_untouched() {
     );
 }
 
+/// The closed entrance on the REAL built router: with the production
+/// default (`[group_a2a] enabled = false`), the whole group REST surface is
+/// absent — its routes were never mounted, so every group action answers
+/// 404 — while the routes that already existed (health) keep answering.
+#[path = "helpers/mod.rs"]
+mod helpers;
+
+#[tokio::test]
+async fn closed_entrance_real_router_mounts_no_group_routes() {
+    let bots_dir = helpers::create_temp_bots_dir();
+    let mut config = helpers::create_test_config(&bots_dir.path().to_path_buf());
+    // The production default: the opt-in stays closed.
+    assert!(
+        !config.group_a2a.enabled,
+        "the group A2A entrance must default to closed"
+    );
+    config.metrics.enabled = false;
+    let server = bcs::BcsServer::new_allowing_private_outbound_for_tests(config);
+    let (addr, handle) = server.run_on_random_port().await.expect("start server");
+    let client = reqwest::Client::new();
+    let base = format!("http://{addr}");
+
+    // The group surface routes were never merged into the real router:
+    // dynamic action POST, the listing, and the Card all 404 (a mounted
+    // surface would answer 401/40x instead).
+    let group_actions = [
+        ("POST", "message:send"),
+        ("POST", "message:stream"),
+        ("GET", "tasks"),
+    ];
+    for (method, action) in group_actions {
+        let url = format!("{base}{GROUPS_PREFIX}/grp-research-01/{action}");
+        let request = client
+            .request(reqwest::Method::from_bytes(method.as_bytes()).unwrap(), &url)
+            .header("content-type", "application/json")
+            .body("{}");
+        let answer = request.send().await.expect("request answered");
+        assert_eq!(
+            answer.status(),
+            reqwest::StatusCode::NOT_FOUND,
+            "the closed entrance carries no {action} route"
+        );
+    }
+    for card in ["agent-card.json", ".well-known/agent-card.json"] {
+        let url = format!("{base}{GROUPS_PREFIX}/grp-research-01/{card}");
+        let answer = client.get(&url).send().await.expect("request answered");
+        assert_eq!(
+            answer.status(),
+            reqwest::StatusCode::NOT_FOUND,
+            "the closed entrance carries no {card} route"
+        );
+    }
+
+    // Existing routes are untouched by the closed entrance.
+    let health = client
+        .get(format!("{base}/health"))
+        .send()
+        .await
+        .expect("health request answered");
+    assert_eq!(
+        health.status(),
+        reqwest::StatusCode::OK,
+        "the closed entrance leaves the health route intact"
+    );
+    handle.abort();
+}
+
 /// Missing persistent provider (P) with the surface enabled is a startup
 /// failure, never a runtime degradation to in-memory roles.
 #[tokio::test]
@@ -325,6 +392,82 @@ async fn published_two_node_group_survives_takeover() {
     .await;
 }
 
+/// The rebind hardening, part 1: the assembly refuses a multi-shard
+/// `[group_a2a]` at startup — the binding follows exactly one shard
+/// record, so a config naming more shards fails the startup instead of
+/// silently binding the first while the others run unbound.
+#[tokio::test]
+async fn multi_shard_config_is_a_startup_failure() {
+    let err = companion_assembly(&GroupA2aConfig {
+        shards: vec![1, 2],
+        ..enabled_config()
+    })
+    .await
+    .expect_err("multi-shard configs must not assemble");
+    assert!(
+        matches!(err, GroupA2aWiringError::Startup(_)),
+        "expected a startup-grade refusal, got: {err}"
+    );
+    let message = err.to_string();
+    assert!(
+        message.contains("exactly one shard"),
+        "the refusal names the single-shard contract: {message}"
+    );
+}
+
+/// The rebind hardening, part 2: a lease this host does not own fences
+/// the round binding out. A foreign Worker (a rogue/duplicate host
+/// process in-process) takes the shard lease without being registered;
+/// any strict admit under its epoch must answer `strict_session_fenced`
+/// — never silently rebind to the foreign claim and license a round.
+#[tokio::test]
+async fn foreign_shard_holder_fences_the_round_binding() {
+    bounded::<180>(async {
+        let world = CompanionWorld::assemble(enabled_config()).await;
+        // The original holder dies first (the same worker leg of the crash
+        // matrix); the rogue's claim is then a legal lease-layer takeover
+        // performed by an UNREGISTERED holder — a duplicate/foreign host.
+        {
+            let mut workers = world.workers.lock().unwrap();
+            workers[0].stopped = true;
+        }
+        world.add_foreign_worker("rogue-worker").await;
+        // The rogue takes the shard lease through the real ladder.
+        let kicked = tokio::time::Instant::now() + Duration::from_secs(60);
+        let took = loop {
+            if shard_holder_is(&world, "rogue-worker").await {
+                break true;
+            }
+            if tokio::time::Instant::now() > kicked {
+                break false;
+            }
+            world.drive(5).await;
+        };
+        assert!(took, "the rogue worker never took the shard lease");
+        // Its claim is legal at the lease layer but NOT at the round
+        // binding: the admit fences instead of rebinding to the rogue
+        // epoch. (The original round admitted before; the rogue claim
+        // invalidates it, and the bound operation fails with the
+        // original fence, never a silent license under a foreign claim.)
+        let a = world.round("a", 1);
+        let outcome = world
+            .assembly
+            .roles
+            .gateway_admission
+            .admit_group_round(&scope(), &a)
+            .await;
+        match outcome {
+            Err(bcs_service_api::port::repo::distributed::common::StoreError::NotApplied {
+                code,
+            }) if code == "strict_session_fenced" => {}
+            other => panic!(
+                "a foreign shard holder must fence the admit out, got: {other:?}"
+            ),
+        }
+    })
+    .await;
+}
+
 /// `acked_connector_dies_without_hint` (plan mandate): after the remote Task
 /// ID is persisted and the queue entry is ACKed, the Connector dies with no
 /// manual hint posted. The Supervisor (running on the shard-claiming joint
@@ -351,9 +494,17 @@ async fn acked_connector_dies_without_hint() {
         // hung futures never resolve.
         let (successor, engine) = world.successor_after_connector_death("successor").await;
         world.journal.reopen();
+        // The wake evidence: the D3 rescue re-arms the dead holder's
+        // dispatch as DUE, and the DispatchSupervisor scan is what
+        // posts the notify — the supervisor's own report must show it
+        // visited the dispatch before the successor claims the call.
         let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
+        let mut supervised = 0;
         loop {
-            world.drive(4).await;
+            let report = world.drive(4).await;
+            if let Some(pass) = report.supervisor {
+                supervised += pass.notified + pass.settled;
+            }
             let active = bcs_service_api::port::dist_runtime::DistRuntimeControlPort::snapshot(
                 &engine,
             )
@@ -364,9 +515,13 @@ async fn acked_connector_dies_without_hint() {
             }
             assert!(
                 tokio::time::Instant::now() < deadline,
-                "the successor never re-acquired the acked remote task"
+                "the successor never re-acquired the acked remote task (supervised so far: {supervised})"
             );
         }
+        assert!(
+            supervised >= 1,
+            "the DispatchSupervisor must have visited and notified the re-armed dispatch before the successor woke"
+        );
         // The remote executed exactly once: the re-arrival is a dedupe
         // replay answering the same remote ref, never a second execution.
         assert_eq!(
@@ -666,4 +821,116 @@ async fn response_of(
     } else {
         (status, serde_json::from_slice(&bytes).ok())
     }
+}
+
+/// T17's disclosed T9 legs, pinned through the real stack (plan T9):
+/// the fast-stop-deadline world drives the Connector's real uncertain-
+/// send path (AskAgent → short-term exhaustion → the verification-lane
+/// handoff), where the retained obligation passes its stop-verification
+/// deadline with the outcome still unknown and the dispatch records the
+/// durable `Quarantined` face. The public reads that follow must show
+/// the retained WORKING state — never a fabricated terminal — and the
+/// subscription opens with the snapshot and closes: no parked readers.
+#[tokio::test]
+async fn quarantined_round_keeps_working_face_and_bounded_stream() {
+    bounded::<180>(async {
+        let world = CompanionWorld::assemble_quarantine_prone().await;
+        let _connector = world.start_connector();
+        let a = world.round("a", 1);
+        let a_tid = a.input.key.tid.clone();
+        assert!(matches!(world.admit_round(&a).await, Admission::New { .. }));
+
+        use bcs_service_api::port::repo::distributed::dispatch::DispatchControlPort as _;
+        let did = node_did(&a_tid, 1, NODE_RESEARCH);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
+        let mut record = None;
+        loop {
+            world.drive(4).await;
+            if let Ok(Some(found)) = world.assembly.roles.dispatch.get(&did).await {
+                if found.view.execution.quarantined.is_some() {
+                    record = Some(found);
+                    break;
+                }
+            }
+            if tokio::time::Instant::now() > deadline {
+                break;
+            }
+        }
+        assert!(
+            record.is_some(),
+            "the natural machinery never quarantined the dispatch"
+        );
+        assert!(
+            record.as_ref().is_some_and(|r| r.view.execution.quarantined.is_some()),
+            "the dispatch carries its durable Quarantined record"
+        );
+
+        // Get through the real router: the original WORKING face, non-
+        // terminal — the stop is unconfirmed, so no terminal is invented.
+        let app = world
+            .assembly
+            .router
+            .clone()
+            .layer(axum::extract::Extension(caller()));
+        let (status, body) = response_of(
+            &app,
+            Request::get(format!("{GROUPS_PREFIX}/{GROUP}/tasks/{}", a_tid.0))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "the quarantined task Get answered: {body:?}");
+        let body = body.expect("task body");
+        assert_eq!(
+            body["status"]["state"].as_str().unwrap_or_default(),
+            "TASK_STATE_WORKING",
+            "the retained WORKING face stays the only public state: {body}"
+        );
+        assert!(
+            body["artifact"].is_null() || !body.to_string().contains("COMPLETED"),
+            "no fabricated terminal accompanies the quarantine: {body}"
+        );
+
+        // The subscription opens with the snapshot and closes in bound:
+        // a quarantined call never parks a reader.
+        let stream = app
+            .clone()
+            .oneshot(
+                Request::get(format!(
+                    "{GROUPS_PREFIX}/{GROUP}/tasks/{}:subscribe",
+                    a_tid.0
+                ))
+                .body(Body::empty())
+                .unwrap(),
+            )
+            .await
+            .expect("subscription answered");
+        assert_eq!(stream.status(), StatusCode::OK);
+        use futures::StreamExt;
+        let mut body = stream.into_body().into_data_stream();
+        let mut text = String::new();
+        while let Ok(Some(chunk)) =
+            tokio::time::timeout(Duration::from_secs(10), body.next()).await
+        {
+            let chunk: axum::body::Bytes = chunk.expect("stream chunk");
+            text.push_str(std::str::from_utf8(&chunk).expect("utf8"));
+        }
+        assert!(
+            text.contains("data:"),
+            "the subscription opened with its snapshot: {text}"
+        );
+        assert!(
+            text.split("\n\n").filter(|f| f.contains("data:")).count() <= 12,
+            "the quarantined stream closed bounded: {text}"
+        );
+
+        // Same-request retry answers the decided slot: the quarantined
+        // round keeps occupying its identity (never re-licensed as New).
+        let readmit = world.admit_round(&a).await;
+        assert!(
+            !matches!(readmit, Admission::New { .. }),
+            "the quarantined round keeps its identity: {readmit:?}"
+        );
+    })
+    .await;
 }
