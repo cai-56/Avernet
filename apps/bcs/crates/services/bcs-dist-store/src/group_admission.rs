@@ -538,6 +538,15 @@ impl StoreGroupRoundAdmission {
                     request_id: license.request_id.clone(),
                     request_digest: license.request_digest.clone(),
                 }).map_err(|_| invalid("cold_index_encoding"))?);
+                // 关闭轮次后有界压缩 checkpoint (plan T7): the predecessor's
+                // cold proof is now the substitute the successor installs, so
+                // the same acceptance CAS drops the closed round's hot
+                // history — Done task facts, view draft and deadline
+                // identities — from the checkpoint. The event watermarks,
+                // all unfinished obligations and every other task stay
+                // untouched; consecutive rounds keep the checkpoint bounded
+                // regardless of the size each archived round carried.
+                crate::group_terminal::compact_closed_round(&mut candidate, &license);
             }
         }
         value["group_cold"] = serde_json::Value::Array(cold);
