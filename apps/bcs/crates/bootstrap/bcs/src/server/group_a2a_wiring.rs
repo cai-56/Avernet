@@ -522,8 +522,14 @@ pub async fn assemble_inprocess(
         )),
         coordination.clone(),
     );
-    let mut gateway_config =
-        bcs_app_dist_gateway::DistGatewayConfig::new(shards.len().max(1) as u32);
+    // The gateway's derived session shard value is the assembly's single
+    // mounted shard: the group entrance pins its session onto it (the strict
+    // round admission binds exactly this shard's license), and the legacy
+    // spread modulo collapses onto the same one-shard world (plan T9: one
+    // assembly per shard).
+    let mut gateway_config = bcs_app_dist_gateway::DistGatewayConfig::new(
+        shards[0].0,
+    );
     gateway_config.grants_recheck = Duration::from_secs(1);
     let gateway = Arc::new(
         bcs_app_dist_gateway::DistGateway::new(
