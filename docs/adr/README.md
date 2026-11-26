@@ -9,3 +9,7 @@ Record durable decisions, rationale, consequences, status and supersession links
 Do not put task plans or unverified incident hypotheses here.
 
 See [knowledge standard](../agents/knowledge-standard.md).
+
+## Promotion intervention
+
+- [Human promotion authorization is not evaluation](0027-human-promotion-authorization-is-not-evaluation.md) amends ADR 0020 only for audited human testing/intervention.

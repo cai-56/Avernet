@@ -29,6 +29,9 @@ CHAT_ENGINE=claude_code ENGINE_PROFILE=community python start.py --port 20003
 See the [file upload error contract](docs/file-upload-api.md) for the
 read-only filesystem response and compatibility guarantees.
 
+See the [stateless model completion contract](docs/model-completion-api.md) for
+Bot-owned inference, supported authentication and deployment limits.
+
 ## Layout
 
 ```
