@@ -192,9 +192,12 @@ impl CompanionWorld {
     /// Drives n bounded host heartbeats of every live Worker incarnation
     /// (runtime tick + processor tick per handle), then the shared joint
     /// maintenance: inbox repair/discover, the supervisor pass (when
-    /// enabled) and the bounded reclaim batch.
+    /// enabled) and the bounded reclaim batch. The returned report
+    /// AGGREGATES every joint tick of the whole drive — a notify that
+    /// lands in an early iteration is never lost to a later empty pass.
     pub async fn drive(&self, n: usize) -> bcs::server::group_a2a_wiring::GroupTickReport {
-        let mut last = bcs::server::group_a2a_wiring::GroupTickReport::default();
+        let mut total = bcs::server::group_a2a_wiring::GroupTickReport::default();
+        let mut supervisor_seen = false;
         for _ in 0..n {
             // The in-process Model is the test-only lease provider: its
             // lease/membership expiries read the model's own clock, so the
@@ -213,10 +216,27 @@ impl CompanionWorld {
             // bounded reclaim batch, the Dispatch Supervisor pass, and the
             // D3 held-index rescue that re-arms dead-holder dispatches for
             // the SUPERVISOR scan to discover and notify).
-            last = self.assembly.roles.joint_tick().await;
+            let step = self.assembly.roles.joint_tick().await;
+            total.reclaimed += step.reclaimed;
+            total.worker.extend(step.worker);
+            if let Some(pass) = step.supervisor {
+                supervisor_seen = true;
+                let merged = total.supervisor.get_or_insert_with(Default::default);
+                merged.discovered += pass.discovered;
+                merged.visited += pass.visited;
+                merged.notified += pass.notified;
+                merged.routed += pass.routed;
+                merged.returned += pass.returned;
+                merged.settled += pass.settled;
+                merged.deferred += pass.deferred;
+                merged.failures += pass.failures;
+            }
             tokio::time::sleep(Duration::from_millis(5)).await
         }
-        last
+        if !supervisor_seen {
+            total.supervisor = None;
+        }
+        total
     }
 
     /// Starts the real connector run loop of the assembly (one

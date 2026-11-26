@@ -132,4 +132,4 @@ mod world;
 
 pub use catalog::{AllowPolicy, Catalog, FastDeadlineCatalog, HeldCalls, Peers};
 pub use journal::{DownstreamJournal, JournalPlan};
-pub use world::{CompanionWorld, WorkerHandle};
+pub use world::CompanionWorld;

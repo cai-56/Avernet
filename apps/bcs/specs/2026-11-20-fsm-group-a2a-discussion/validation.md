@@ -22,7 +22,7 @@
 | Supervisor | 真实 `DispatchSupervisor`（`supervisor_enabled` 配置开关；disabled 即崩溃恢复对照组，装配为 `None`）。 |
 | listing/Card | `bcs-dist-gateway-store` 真实 `StoreTaskReader`（同一 reader 服务 T4 legacy list + T8 GroupListingPort）、`cursor_secret` 生产配置落线、未配置即 fail-closed；Card 为 `GroupDiscovery`（published-only）。 |
 | reclaim 驱动 | 最小接线：`GroupA2aRoles::tick` 在每个 shard 心跳驱动一次受限批量 `reclaim_dispatch_directory`（稳定游标，T7 切片的效果面）。 |
-| D3 held-index 抢救 | 联合装配自建宿主提供方（`AssemblyHeldRecovery`）：扫描真实 held 索引（`layout.held`），按所见 revision 将死主持有的 dispatch **重新 arm 为 due**（真实 `DispatchControlPort::reschedule`）；**唤醒动作由 DispatchSupervisor 完成并以 `SupervisorReport.notified` 计数为通过断言**（先 visited/notify 后 success 才算过）；D8 保持未接线（recorder 断言零调用）。仅在 supervisor 装配下挂载——**禁用 Supervisor 的对照组不得恢复**。 |
+| D3 held-index 抢救 | 联合装配自建宿主提供方（`AssemblyHeldRecovery`）：扫描真实 held 索引（`layout.held`），按所见 revision 将死主持有的 dispatch **重新 arm 为 due**（真实 `DispatchControlPort::reschedule`）；**唤醒动作由 DispatchSupervisor 完成并以聚合的 `SupervisorReport.notified + settled ≥ 1` 为通过断言**（drive 报告聚合全部心跳迭代，先 visited/notify 后 success 才算过）；D8 保持未接线（recorder 断言零调用）。仅在 supervisor 装配下挂载——**禁用 Supervisor 的对照组不得恢复**。 |
 | Heartbeat | 装配不 spawn 后台循环：宿主驱动 `GroupA2aRoles::tick`/`CompanionWorld::drive`（测试驱动 Model lease 时钟，`model.advance`），跨进程真实时钟/生命周期归 P 装配。 |
 
 配置接缝 `[group_a2a]`：`enabled`（默认 false）、`cursor_secret`、`supervisor_enabled`、`verification_backoff_max_ms`（≤64 讨论、已接线并受 ConnectorConfig 校验约束）、`shards`、`public_url`、`namespace`。cut-snapshot 保留政策未定（contract-decisions:174）：**记录为 ONLY-RECORD**，配置注释明示“无治理决定不得加开关”；`due_verifications` ≤64 单趟续页与 retained 核实 ≤8 lane 为结构性定数，注释记录。
