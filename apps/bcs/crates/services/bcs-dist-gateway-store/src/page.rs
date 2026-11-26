@@ -69,15 +69,18 @@ fn sign(payload: &[u8], secret: &[u8]) -> Result<Vec<u8>, StoreError> {
     Ok(mac.finalize().into_bytes().to_vec())
 }
 
-/// Deep checks a claim set for the surface it names: subject, binding, filter
-/// and expiry. `now` comes from the caller, which owns the clock.
+/// Deep checks a claim set for the surface it names: subject, binding and
+/// expiry. `statuses` names the real expected filter key the caller derived
+/// (`Some`, the per-session list surface); the group surface pages through a
+/// materialized snapshot, so its filter binding is checked against that
+/// snapshot instead (`None` here). `now` comes from the caller's clock.
 pub(crate) fn verify(
     claims: &CursorClaims,
     surface: &str,
     tenant: &str,
     principal: &str,
     binding: &str,
-    statuses: &str,
+    statuses: Option<&str>,
     sort: &str,
     now: i64,
 ) -> Result<(), StoreError> {
@@ -89,7 +92,12 @@ pub(crate) fn verify(
     if claims.tenant != tenant || claims.principal != principal {
         return Err(invalid("cursor_subject_mismatch"));
     }
-    if claims.statuses != statuses || claims.sort != sort {
+    if claims.sort != sort {
+        return Err(invalid("cursor_binding"));
+    }
+    if let Some(expected) = statuses
+        && claims.statuses != expected
+    {
         return Err(invalid("cursor_binding"));
     }
     if claims.last_member.is_empty() || claims.last_member.len() > 256 {
@@ -134,8 +142,6 @@ pub(crate) fn decode(token: &PageToken, secret: &Option<Vec<u8>>) -> Result<Curs
             code: "cursor_secret_unconfigured".to_owned(),
         });
     };
-    let expected = sign(&payload, secret)?;
-    let _ = expected;
     let mut mac_of = <HmacSha256 as Mac>::new_from_slice(secret).map_err(|_| invalid("cursor_secret"))?;
     mac_of.update(&payload);
     mac_of
@@ -213,34 +219,34 @@ mod tests {
         let token = encode(&claims, &secret).unwrap();
         let decoded = decode(&token, &secret).unwrap();
         // Match: valid; each changed field: binding rejection.
-        verify(&decoded, "list", "t-ant", "user-001", "s0042.7f3a9c", "", "tid:asc", 0).unwrap();
+        verify(&decoded, "list", "t-ant", "user-001", "s0042.7f3a9c", Some(""), "tid:asc", 0).unwrap();
         assert_eq!(
-            verify(&decoded, "group", "t-ant", "user-001", "s0042.7f3a9c", "", "tid:asc", 0).unwrap_err(),
+            verify(&decoded, "group", "t-ant", "user-001", "s0042.7f3a9c", Some(""), "tid:asc", 0).unwrap_err(),
             invalid("cursor_binding")
         );
         assert_eq!(
-            verify(&decoded, "list", "t-other", "user-001", "s0042.7f3a9c", "", "tid:asc", 0).unwrap_err(),
+            verify(&decoded, "list", "t-other", "user-001", "s0042.7f3a9c", Some(""), "tid:asc", 0).unwrap_err(),
             invalid("cursor_subject_mismatch")
         );
         assert_eq!(
-            verify(&decoded, "list", "t-ant", "user-002", "s0042.7f3a9c", "", "tid:asc", 0).unwrap_err(),
+            verify(&decoded, "list", "t-ant", "user-002", "s0042.7f3a9c", Some(""), "tid:asc", 0).unwrap_err(),
             invalid("cursor_subject_mismatch")
         );
         assert_eq!(
-            verify(&decoded, "list", "t-ant", "user-001", "s0042", "", "tid:asc", 0).unwrap_err(),
+            verify(&decoded, "list", "t-ant", "user-001", "s0042", Some(""), "tid:asc", 0).unwrap_err(),
             invalid("cursor_binding")
         );
         assert_eq!(
-            verify(&decoded, "list", "t-ant", "user-001", "s0042.7f3a9c", "completed", "tid:asc", 0)
+            verify(&decoded, "list", "t-ant", "user-001", "s0042.7f3a9c", Some("completed"), "tid:asc", 0)
                 .unwrap_err(),
             invalid("cursor_binding")
         );
         assert_eq!(
-            verify(&decoded, "list", "t-ant", "user-001", "s0042.7f3a9c", "", "other:asc", 0).unwrap_err(),
+            verify(&decoded, "list", "t-ant", "user-001", "s0042.7f3a9c", Some(""), "other:asc", 0).unwrap_err(),
             invalid("cursor_binding")
         );
         assert_eq!(
-            verify(&decoded, "list", "t-ant", "user-001", "s0042.7f3a9c", "", "tid:asc", 300_000)
+            verify(&decoded, "list", "t-ant", "user-001", "s0042.7f3a9c", Some(""), "tid:asc", 300_000)
                 .unwrap_err(),
             invalid("cursor_expired")
         );
@@ -249,7 +255,7 @@ mod tests {
         let claims = encode(&long, &secret).unwrap();
         let decoded = decode(&claims, &secret).unwrap();
         assert_eq!(
-            verify(&decoded, "list", "t-ant", "user-001", "s0042.7f3a9c", "", "tid:asc", 0).unwrap_err(),
+            verify(&decoded, "list", "t-ant", "user-001", "s0042.7f3a9c", Some(""), "tid:asc", 0).unwrap_err(),
             invalid("cursor_binding")
         );
     }

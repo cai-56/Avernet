@@ -227,10 +227,19 @@ impl DistGatewayService for DistGateway {
         tid: &Tid,
         source: CreationSource,
     ) -> Result<TaskView, GatewayError> {
+        // Durable visibility first, then the current grant: a resource of
+        // another source (or group) is NotFound whatever the policy says —
+        // the cross-source contract pins invisibility over denial — while a
+        // revoked subject with a reachable task gets the 403 of the matrix
+        // (plan T8: a revoked subject cannot keep reading through a task id
+        // it learned earlier).
         let scope = scope_of(caller)?;
         let sid = session_of_task(tid)?;
         self.check_source(&sid, source)?;
         self.check_group(&scope, &sid, group).await?;
+        if source == CreationSource::GroupA2a {
+            self.check_grants(caller, group, GroupRoundOperation::Read).await?;
+        }
         let cut = self.core.restore_task(&scope, tid).await.map_err(core_error)?;
         Ok(cut.view)
     }
@@ -256,6 +265,20 @@ impl DistGatewayService for DistGateway {
         caller: &GatewayCaller,
         request: CancelTask,
     ) -> Result<AdmissionReceipt, GatewayError> {
+        // The group surface drives the D0 matrix (plan T8): Cancel needs the
+        // read grant plus the explicit cancel grant, evaluated fresh with
+        // this request, before anything durable happens. Durable visibility
+        // comes first (the same checks the shared path re-does): a resource
+        // of another entrance or group stays NotFound whatever the policy
+        // says; a reachable task with a revoked grant gets the 403.
+        if request.source == CreationSource::GroupA2a {
+            let scope = scope_of(caller)?;
+            let sid = session_of_task(&request.tid)?;
+            self.check_source(&sid, request.source)?;
+            self.check_group(&scope, &sid, &request.group).await?;
+            self.check_grants(caller, &request.group, GroupRoundOperation::Cancel)
+                .await?;
+        }
         submit::cancel(self, caller, request).await
     }
 

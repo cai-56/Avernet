@@ -596,9 +596,14 @@ fn group_stream(
     config: &std::sync::Arc<crate::GatewayHttpConfig>,
 ) -> Response {
     let owned = config.clone();
-    let events = items
-        .flat_map(move |item| futures::stream::iter(group_frames(item)))
-        .map(Ok::<_, std::convert::Infallible>);
+    let events = futures::stream::unfold(
+        GroupStream {
+            pending: std::collections::VecDeque::new(),
+            items: Some(items),
+        },
+        group_step,
+    )
+    .map(Ok::<_, std::convert::Infallible>);
     Sse::new(events)
         .keep_alive(KeepAlive::new().interval(owned.keep_alive))
         .into_response()
@@ -657,26 +662,27 @@ fn error_frame(error: &GatewayError) -> Event {
     )
 }
 
-/// The wire frames of one application stream item: the task as plain Task
-/// JSON, status and artifact updates in the same public projection the legacy
-/// stream uses, and one final error frame for a refusal — identical budget
-/// discipline on every frame.
-fn group_frames(item: Result<TaskStreamItem, GatewayError>) -> Vec<Event> {
+/// The wire frames of one application stream item and whether the item is
+/// terminal. Terminal items — a refusal from the application surface, or a
+/// frame above the public frame budget — emit exactly one final error frame
+/// and close the stream: the subscription is never polled again and the
+/// server-side side of it drops with this state.
+fn group_frames(item: Result<TaskStreamItem, GatewayError>) -> (Vec<Event>, bool) {
     match item {
         Ok(TaskStreamItem::Snapshot { view, cursor }) => {
             let task = mapping::task(&view, TaskShape::FULL);
             let value = serde_json::to_value(&task).unwrap_or(Value::Null);
             match data_frame(&value, cursor.as_ref().and_then(cursor::encode)) {
-                Some(event) => vec![event],
-                None => vec![budget_error_frame()],
+                Some(event) => (vec![event], false),
+                None => (vec![budget_error_frame()], true),
             }
         }
         Ok(TaskStreamItem::ResumeAccepted { cursor }) => {
             let value = json!({ "resumeAccepted": true });
-            vec![match data_frame(&value, cursor::encode(&cursor)) {
-                Some(event) => event,
-                None => budget_error_frame(),
-            }]
+            match data_frame(&value, cursor::encode(&cursor)) {
+                Some(event) => (vec![event], false),
+                None => (vec![budget_error_frame()], true),
+            }
         }
         Ok(TaskStreamItem::Events { events, cursor }) => {
             let last = events.len().saturating_sub(1);
@@ -689,15 +695,45 @@ fn group_frames(item: Result<TaskStreamItem, GatewayError>) -> Vec<Event> {
                 let id = (n == last).then(|| cursor::encode(&cursor)).flatten();
                 match data_frame(&value, id) {
                     Some(frame) => frames.push(frame),
-                    None => return vec![budget_error_frame()],
+                    None => return (vec![budget_error_frame()], true),
                 }
             }
-            frames
+            (frames, false)
         }
-        Err(error) => vec![error_frame(&error)],
+        // The application surface refused this subscription late (a revoked
+        // grant, a quarantined context, a position gone for good): one
+        // terminal error frame, then close.
+        Err(error) => (vec![error_frame(&error)], true),
     }
 }
 
+/// The unfold state of one group SSE response.
+struct GroupStream {
+    pending: std::collections::VecDeque<Event>,
+    items: Option<bcs_service_api::application::dist_gateway::TaskSubscription>,
+}
+
+async fn group_step(mut state: GroupStream) -> Option<(Event, GroupStream)> {
+    loop {
+        if let Some(frame) = state.pending.pop_front() {
+            return Some((frame, state));
+        }
+        let mut items = std::mem::take(&mut state.items)?;
+        match items.next().await {
+            Some(item) => {
+                let (frames, terminal) = group_frames(item);
+                state.pending = frames.into();
+                if !terminal {
+                    // Keep polling the live subscription; a terminal item
+                    // leaves `items` taken, so the stream ends after its one
+                    // final error frame.
+                    state.items = Some(items);
+                }
+            }
+            None => return None,
+        }
+    }
+}
 
 /// GET `<prefix>/{group}/agent-card.json`: the Card of a published group,
 /// served through the independent read-only discovery boundary. The card
@@ -720,7 +756,9 @@ pub(crate) async fn card_get(
         name: card.group.0.clone(),
         description: format!("Published FSM group {}", card.group.0),
         version: "1".to_owned(),
-        supported_interfaces: vec![AgentInterface::new(url, "JSONRPC")],
+        // The group surface speaks REST+JSON over HTTP with SSE streaming,
+        // not the legacy JSON-RPC binding.
+        supported_interfaces: vec![AgentInterface::new(url, a2a::TRANSPORT_PROTOCOL_HTTP_JSON)],
         capabilities: AgentCapabilities {
             streaming: Some(card.streaming),
             push_notifications: Some(card.push_notifications),

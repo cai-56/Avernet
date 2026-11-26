@@ -42,15 +42,18 @@ struct Subscription {
 }
 
 /// The revalidating wrapper of a group subscription: between items, and at
-/// bounded intervals while no item arrives, the current grants are re-checked;
-/// a revoked grant ends the stream with the refusal, so a stopped feed can
-/// never hold a revoked subscription open.
+/// bounded intervals while no item arrives, the current grants are re-checked.
+/// A revoked grant transitions the stream to closed: it emits exactly one
+/// terminal error item and never polls the guarded feed again — the inner
+/// subscription is dropped with the state, and no stopped feed can hold a
+/// revoked subscription open.
 struct Guarded {
     items: TaskSubscription,
     policy: Arc<dyn GroupGrantPolicy>,
     caller: GatewayCaller,
     group: GroupId,
     recheck: std::time::Duration,
+    closed: bool,
 }
 
 /// The fresh grant check of an open group subscription: owns its borrow of
@@ -67,6 +70,11 @@ async fn revoked(
 type GuardedStep = Option<(Result<TaskStreamItem, GatewayError>, Guarded)>;
 
 async fn guard_step(mut guarded: Guarded) -> GuardedStep {
+    // Closed after the terminal refusal: exactly one error item, then this
+    // unfold ends and the guarded subscription drops.
+    if guarded.closed {
+        return None;
+    }
     loop {
         let policy = guarded.policy.clone();
         let caller = guarded.caller.clone();
@@ -76,11 +84,13 @@ async fn guard_step(mut guarded: Guarded) -> GuardedStep {
         match tokio::time::timeout(guarded.recheck, guarded.items.next()).await {
             Err(_) => {
                 if revoked(policy, &caller, &group).await {
+                    guarded.closed = true;
                     return Some((Err(GatewayError::AccessDenied), guarded));
                 }
             }
             Ok(Some(item)) => {
                 if revoked(policy, &caller, &group).await {
+                    guarded.closed = true;
                     return Some((Err(GatewayError::AccessDenied), guarded));
                 }
                 return Some((item, guarded));
@@ -142,6 +152,7 @@ pub(crate) async fn subscribe(
             caller: caller.clone(),
             group: request.group,
             recheck: gateway.states_config().grants_recheck,
+            closed: false,
         }
         .stream());
     }

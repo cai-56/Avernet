@@ -16,12 +16,8 @@ use bcs_dist_model::*;
 use bcs_dist_store::capability;
 use bcs_dist_store::codec::{decode_ev_entry, decode_json, ev_entry_tid, stream_id};
 use bcs_dist_store::error::from_read;
-use bcs_dist_store::identity::{digest_fields, hex_of};
 use bcs_dist_store::layout::KeyLayout;
 use bcs_service_api::port::repo::distributed::common::{Page, PageRequest, StoreError};
-use bcs_service_api::port::repo::distributed::group_listing::*;
-use bcs_service_api::port::repo::distributed::group_round::RoundBudgetProfile;
-use bcs_service_api::application::dist_gateway::CreationSource;
 use bcs_service_api::port::repo::distributed::result::ResultStorePort;
 use bcs_service_api::port::repo::distributed::task_feed::*;
 use bcs_store_api::StoreCapability;
@@ -448,13 +444,14 @@ impl TaskReaderPort for StoreTaskReader {
             None => None,
             Some(token) => match page::decode(token, &shared.config.cursor_secret) {
                 Ok(claims) => {
+                    let statuses = status_key(&filter.statuses);
                     page::verify(
                         &claims,
                         "list",
                         &scope.tenant.0,
                         &scope.principal.0,
                         &sid.0,
-                        &status_key(&filter.statuses),
+                        Some(statuses.as_str()),
                         "created_at:asc,tid:asc",
                         (shared.config.now)().0,
                     )

@@ -3,382 +3,26 @@
 //! `/api/v1/collaboration/a2a/groups/{group_id}`, without touching the legacy
 //! binding. The fake authentication chain installs the trusted `GatewayCaller`
 //! the way the real front layer does; the grants policy is the host-registered
-//! D0 fixture.
+//! D0 fixture. The gate-level vectors live in `group_rest_gates.rs`.
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "test assertions")]
 
-#[path = "../../../../services/bcs-dist-gateway-store/tests/common/mod.rs"]
-mod common;
+#[path = "rest_common/mod.rs"]
+mod rest_common;
 
 use a2a::{Message, Part, Role};
-use async_trait::async_trait;
-use axum::Router;
-use axum::body::Body;
-use axum::extract::Extension;
-use axum::http::{Request, StatusCode};
-use bcs_app_dist_gateway::{
-    Clock, DistGateway, DistGatewayConfig, GroupDiscovery, GroupDiscoveryConfig,
-};
-use bcs_dist_gateway::DistGatewayCore;
-use bcs_dist_gateway_http::{GatewayCaller, GatewayHttpConfig, GROUPS_PREFIX, router};
-use bcs_dist_model::*;
-use bcs_service_api::application::dist_gateway::*;
-use bcs_service_api::application::principal::{BotActor, CallerContext};
-use bcs_service_api::port::dist_agent::*;
-use bcs_service_api::port::repo::distributed::group_listing::{
-    GroupIndexPage, GroupIndexQuery, GroupListingPort,
-};
-use bcs_service_api::port::repo::distributed::group_round::GroupRoundGrants;
 use bcs_store_api::stream::StreamStorePlugin;
-use common::{Ports, ports, question, snapshot};
-use futures::StreamExt;
+use async_trait::async_trait;
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use bcs_service_api::application::dist_gateway::*;
+use rest_common::*;
 use serde_json::{Value, json};
 use std::num::NonZeroU32;
-use std::ops::Bound;
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
 use tower::ServiceExt;
 
 const GROUP: &str = "grp-research-01";
-
-struct Groups;
-#[async_trait]
-impl DistGroupDirectoryPort for Groups {
-    async fn resolve(
-        &self,
-        _scope: &TaskScope,
-        group: &GroupId,
-    ) -> Result<FrozenGroupDefinition, GroupDirectoryError> {
-        Ok(FrozenGroupDefinition {
-            group: group.clone(),
-            workflow: WorkflowRef {
-                definition_id: "wf-research".into(),
-                revision: "7".into(),
-                digest: Digest("sha256:ab12".into()),
-            },
-            participants: vec![],
-            limits: SessionLimits {
-                max_queued_tasks: 16,
-                max_task_steps: 200,
-                task_timeout_millis: 1_800_000,
-                max_inline_bytes: 65_536,
-            },
-        })
-    }
-    async fn load_workflow(
-        &self,
-        _scope: &TaskScope,
-        _reference: &WorkflowRef,
-    ) -> Result<bcs_domain::collaboration::StateMachineDefinition, GroupDirectoryError> {
-        Err(GroupDirectoryError::Unavailable)
-    }
-}
-
-/// The host-registered D0 fixture: published, invocable, readable, cancelable
-/// — with switches the revocation vectors flip.
-struct AllowGrants {
-    read: AtomicBool,
-}
-
-impl AllowGrants {
-    fn allow_all() -> Self {
-        Self {
-            read: AtomicBool::new(true),
-        }
-    }
-}
-
-#[async_trait]
-impl GroupGrantPolicy for AllowGrants {
-    async fn grants(&self, _: &GatewayCaller, _: &GroupId) -> GroupRoundGrants {
-        GroupRoundGrants {
-            published: true,
-            invoke: true,
-            read: self.read.load(Ordering::SeqCst),
-            cancel: true,
-        }
-    }
-}
-
-/// A clock the test advances: cursor expiry follows it.
-struct TestClock(AtomicI64);
-impl Clock for TestClock {
-    fn now(&self) -> TimestampMillis {
-        TimestampMillis(self.0.load(Ordering::SeqCst))
-    }
-}
-
-fn rest_caller(principal: &str) -> GatewayCaller {
-    GatewayCaller {
-        tenant: TenantId("t-ant".into()),
-        caller: CallerContext::Bot(BotActor {
-            bot_uuid: principal.into(),
-        }),
-    }
-}
-
-fn caller() -> GatewayCaller {
-    rest_caller("pa-001")
-}
-
-/// The application stack of the group surface: the same core, inbox and
-/// reader as the legacy binding, plus the host seams of T8 — the grant
-/// policy, the group listing port over the store model, the read-only
-/// group discovery, and the injectable clock.
-struct GroupStack {
-    gateway: Arc<DistGateway>,
-    discovery: Arc<GroupDiscovery>,
-    grants: Arc<AllowGrants>,
-    clock: Arc<TestClock>,
-}
-
-fn group_stack(p: &Ports) -> GroupStack {
-    let core = gateway_core(p);
-    let mut config = DistGatewayConfig::new(64);
-    config.snapshot_cover_retry = Duration::from_millis(10);
-    config.snapshot_cover_limit = Duration::from_millis(300);
-    config.grants_recheck = Duration::from_millis(50);
-    let grants = Arc::new(AllowGrants::allow_all());
-    let listing: Arc<dyn GroupListingPort> = p.tasks.clone();
-    let clock = Arc::new(TestClock(AtomicI64::new(common::NOW)));
-    let gateway = DistGateway::new(
-        Arc::new(core),
-        Arc::new(Groups),
-        grants.clone(),
-        listing,
-        clock.clone(),
-        config,
-    )
-    .unwrap();
-    let discovery = Arc::new(GroupDiscovery::new(
-        Arc::new(Groups),
-        grants.clone(),
-        GroupDiscoveryConfig::default(),
-    ));
-    GroupStack {
-        gateway: Arc::new(gateway),
-        discovery,
-        grants,
-        clock,
-    }
-}
-
-fn test_router(stack: &GroupStack) -> Router {
-    test_router_for(stack, caller())
-}
-
-fn test_router_for(stack: &GroupStack, caller: GatewayCaller) -> Router {
-    let mut config = GatewayHttpConfig::new("https://gw.example");
-    config.blocking_send_wait = Duration::from_millis(200);
-    config.cancel_wait = Duration::from_millis(100);
-    router(stack.gateway.clone(), stack.discovery.clone(), config).layer(Extension(caller))
-}
-
-fn gateway_core(p: &Ports) -> DistGatewayCore {
-    let admission = bcs_dist_worker::WorkerTaskAdmission::new(
-        p.inbox.clone(),
-        Arc::new(|| TimestampMillis(common::NOW)),
-    );
-    DistGatewayCore::new(
-        Arc::new(admission),
-        Arc::new(bcs_dist_worker::WorkerOutputReader::new(
-            p.tasks.clone(),
-            p.blobs.clone(),
-            Arc::new(bcs_dist_a2a_output::A2aOutputAdapter),
-        )),
-        p.sessions.clone(),
-    )
-}
-
-fn message_of(id: &str, text: &str, context: Option<&str>) -> Value {
-    let mut message = Message::new(Role::User, vec![Part::text(text)]);
-    message.message_id = id.into();
-    message.context_id = context.map(str::to_owned);
-    serde_json::to_value(message).unwrap()
-}
-
-/// POST `{prefix}/{group}/message:send` (the action rides the dynamic POST
-/// path).
-fn rest_send(id: &str, text: &str, context: Option<&str>, configuration: Value) -> Request<Body> {
-    Request::post(format!("{GROUPS_PREFIX}/{GROUP}/message:send"))
-        .header("content-type", "application/json")
-        .body(Body::from(
-            json!({ "message": message_of(id, text, context), "configuration": configuration }).to_string(),
-        ))
-        .unwrap()
-}
-
-/// GET `{prefix}/{group}/tasks` with a query string.
-fn rest_list(query: &str) -> Request<Body> {
-    Request::get(format!("{GROUPS_PREFIX}/{GROUP}/tasks?{query}"))
-        .header("content-type", "application/json")
-        .body(Body::empty())
-        .unwrap()
-}
-
-/// GET/POST on `{prefix}/{group}/tasks/{action}`.
-fn rest_task(method: &str, action: &str) -> Request<Body> {
-    Request::builder()
-        .method(method)
-        .uri(format!("{GROUPS_PREFIX}/{GROUP}/tasks/{action}"))
-        .header("content-type", "application/json")
-        .body(Body::from(json!({}).to_string()))
-        .unwrap()
-}
-
-fn rest_cancel(tid: &str, request_id: &str) -> Request<Body> {
-    Request::post(format!("{GROUPS_PREFIX}/{GROUP}/tasks/{tid}:cancel"))
-        .header("content-type", "application/json")
-        .header("x-request-id", request_id)
-        .body(Body::from(json!({ "reason": "user asked" }).to_string()))
-        .unwrap()
-}
-
-async fn response_of(app: &Router, request: Request<Body>) -> (StatusCode, Option<Value>) {
-    let response = app.clone().oneshot(request).await.unwrap();
-    let status = response.status();
-    let bytes = axum::body::to_bytes(response.into_body(), 16 << 20).await.unwrap();
-    if bytes.is_empty() {
-        (status, None)
-    } else {
-        (status, serde_json::from_slice(&bytes).ok())
-    }
-}
-
-fn code_of(body: &Option<Value>) -> String {
-    body.as_ref()
-        .and_then(|v| v["error"]["code"].as_str())
-        .unwrap_or_default()
-        .to_owned()
-}
-
-/// One parsed SSE frame: its `id:` line and the JSON of its `data:` line.
-#[derive(Debug)]
-struct Frame {
-    id: Option<String>,
-    data: Value,
-}
-
-fn parse_frames(text: &str) -> Vec<Frame> {
-    text.split("\n\n")
-        .filter_map(|block| {
-            let mut id = None;
-            let mut data = None;
-            for line in block.lines() {
-                if let Some(value) = line.strip_prefix("id:") {
-                    id = Some(value.trim().to_owned());
-                } else if let Some(value) = line.strip_prefix("data:") {
-                    data = serde_json::from_str(value.trim()).ok();
-                }
-            }
-            data.map(|data| Frame { id, data })
-        })
-        .collect()
-}
-
-/// Reads SSE frames until `count` arrived, the stream ended, or the bounded
-/// wait expired: a subscription never hangs on a feed that stopped.
-async fn read_frames(response: axum::response::Response, count: usize) -> Vec<Frame> {
-    assert_eq!(response.status(), StatusCode::OK);
-    assert!(
-        response.headers()["content-type"].to_str().unwrap().starts_with("text/event-stream"),
-        "a stream answers with SSE"
-    );
-    let mut body = response.into_body().into_data_stream();
-    let mut text = String::new();
-    loop {
-        let frames = parse_frames(&text);
-        if frames.len() >= count {
-            return frames;
-        }
-        match tokio::time::timeout(Duration::from_secs(5), body.next()).await {
-            Ok(Some(Ok(chunk))) => text.push_str(std::str::from_utf8(&chunk).unwrap()),
-            Ok(_) => return parse_frames(&text),
-            Err(_) => panic!("timed out after frames: {:?}", parse_frames(&text)),
-        }
-    }
-}
-
-/// Publishes `status` for `tid` with a `status_updated_at` `delta` beyond the
-/// fixture now, so list rows carry distinct sort channels.
-async fn publish_at(p: &Ports, tid: &str, status: TaskStatus, delta: i64, interactions: &[&str]) {
-    let mut task = snapshot(tid, status, None, common::NOW);
-    task.sid = Sid(tid.rsplit_once('.').unwrap().0.to_owned());
-    task.scope = TaskScope {
-        tenant: TenantId("t-ant".into()),
-        principal: PrincipalId("bot:pa-001".into()),
-    };
-    task.content.interactions = interactions.iter().map(|id| question(id)).collect();
-    task.updated_at = TimestampMillis(common::NOW + delta);
-    p.worker.publish(&task).await;
-}
-
-async fn inbox_len(p: &Ports, sid: &str) -> usize {
-    let shard = sid.split_once('.').unwrap().0;
-    let key = format!("bcn:v1:c01:main:{shard}:inbox:{sid}");
-    StreamStorePlugin::range(
-        p.model.as_ref(),
-        &key,
-        Bound::Unbounded,
-        Bound::Unbounded,
-        NonZeroU32::new(1000).unwrap(),
-        false,
-    )
-    .await
-    .unwrap()
-    .entries
-    .len()
-}
-
-fn final_record_of(tid: &str) -> FinalTaskRecord {
-    let mut record = common::final_record(tid);
-    record.scope = TaskScope {
-        tenant: TenantId("t-ant".into()),
-        principal: PrincipalId("bot:pa-001".into()),
-    };
-    record.sid = Sid(tid.rsplit_once('.').unwrap().0.to_owned());
-    record
-}
-
-/// One legacy JSON-RPC request.
-fn rpc_request(method: &str, params: Value, id: &str) -> Request<Body> {
-    Request::post(format!("/a2a/{GROUP}"))
-        .header("content-type", "application/json")
-        .header("a2a-version", "1.0")
-        .body(Body::from(
-            json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }).to_string(),
-        ))
-        .unwrap()
-}
-
-fn rpc_send(id: &str, context: Option<&str>) -> Request<Body> {
-    let context = match context {
-        None => Value::Null,
-        Some(sid) => json!(sid),
-    };
-    rpc_request(
-        "SendMessage",
-        json!({
-            "message": message_of(id, "rpc", None).with_key("contextId", context),
-            "configuration": { "returnImmediately": true }
-        }),
-        "r1",
-    )
-}
-
-trait ValueExt {
-    fn with_key(self, key: &str, value: Value) -> Value;
-}
-
-impl ValueExt for Value {
-    fn with_key(self, key: &str, value: Value) -> Value {
-        let mut object = self;
-        if let Some(map) = object.as_object_mut() {
-            map.insert(key.to_owned(), value);
-        }
-        object
-    }
-}
+const REST: &str = "/api/v1/collaboration/a2a/groups";
 
 // ---- the T8 vectors ----
 
@@ -424,10 +68,69 @@ async fn rest_contract_preserves_rpc() {
     assert_eq!(status, StatusCode::OK, "{body:?}");
     assert_eq!(body.unwrap()["status"]["state"], "TASK_STATE_COMPLETED");
 
-    // Malicious self-reported metadata never becomes identity: another
-    // principal's caller cannot read this task, whatever a body claimed.
+    // Malicious self-reported metadata never becomes identity and never
+    // rides the normalized request: the claim stays out of the durable
+    // admission and out of every answer, and another principal's caller
+    // cannot read the task whatever the body claimed.
+    let mut sneaky = Message::new(Role::User, vec![Part::text("claimed goods")]);
+    sneaky.message_id = "m-sneaky".into();
+    sneaky.metadata = Some(
+        [
+            ("x-claimed-principal".to_owned(), json!("bot:attacker")),
+            ("x-claimed-tenant".to_owned(), json!("tenant-other")),
+        ]
+        .into_iter()
+        .collect(),
+    );
+    let sneaky_request = Request::post(format!("{REST}/{GROUP}/message:send"))
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({
+                "message": serde_json::to_value(&sneaky).unwrap(),
+                "configuration": { "blocking": false }
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let (status, body) = response_of(&app, sneaky_request).await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    let sneaky_view = body.unwrap();
+    let sneaky_tid = sneaky_view["id"].as_str().unwrap().to_owned();
+    let sneaky_sid = sneaky_view["contextId"].as_str().unwrap().to_owned();
+    // Durable strip: the admitted input of the sneaky session carries no
+    // byte of the self-reported identity claims.
+    let claims_stay = "x-claimed-principal".as_bytes();
+    let shard = sneaky_sid.split_once('.').unwrap().0;
+    let key = format!("bcn:v1:c01:main:{shard}:inbox:{sneaky_sid}");
+    for entry in StreamStorePlugin::range(
+        p.model.as_ref(),
+        &key,
+        std::ops::Bound::Unbounded,
+        std::ops::Bound::Unbounded,
+        NonZeroU32::new(1000).unwrap(),
+        false,
+    )
+    .await
+    .unwrap()
+    .entries
+    {
+        for field in entry.fields.values() {
+            assert!(
+                !field.windows(claims_stay.len()).any(|window| window == claims_stay),
+                "self-reported claims must not survive normalization"
+            );
+        }
+    }
+    // Wire strip: no answer of the honest caller mentions the claims either.
+    let (status, got) = response_of(&app, rest_task("GET", &sneaky_tid)).await;
+    assert_eq!(status, StatusCode::OK);
+    let got = got.unwrap();
+    let text = serde_json::to_string(&got).unwrap();
+    assert!(!text.contains("x-claimed-principal"), "{got:?}");
+    assert!(!text.contains("bot:attacker"), "{got:?}");
+    // And the claimed identities never let the attacker read the task.
     let other = test_router_for(&stack, rest_caller("pa-attacker"));
-    let (status, body) = response_of(&other, rest_task("GET", &tid)).await;
+    let (status, body) = response_of(&other, rest_task("GET", &sneaky_tid)).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body:?}");
 
     // Without a resolved caller the REST entry refuses.
@@ -614,16 +317,15 @@ async fn list_pages_share_cut_across_hot_to_archive() {
 
     // A foreign subject, a tampered cursor, a revoked grant, an expired
     // cursor and an over-budget page size are all refused: no live fallback.
-    let (status, body) = response_of(&app, rest_list("pageSize=2")).await;
-    let next = body.unwrap()["nextPageCursor"].as_str().unwrap().to_owned();
+    let fresh = response_of(&app, rest_list("pageSize=2")).await.1.unwrap();
+    let next = fresh["nextPageCursor"].as_str().unwrap().to_owned();
 
     let other = test_router_for(&stack, rest_caller("pa-other"));
     let (status, body) = response_of(&other, rest_list(&format!("pageSize=2&pageCursor={next}"))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body:?}");
     assert_eq!(code_of(&body), "CURSOR_SUBJECT_MISMATCH");
 
-    let (status, body) =
-        response_of(&stack_leader(&stack, &app), rest_list(&format!("pageSize=2&pageCursor={next}x"))).await;
+    let (status, body) = response_of(&app, rest_list(&format!("pageSize=2&pageCursor={next}x"))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body:?}");
     assert_eq!(code_of(&body), "CURSOR_FORMAT_INVALID");
 
@@ -647,12 +349,6 @@ async fn list_pages_share_cut_across_hot_to_archive() {
     let (status, body) = response_of(&app, rest_list("pageSize=1000")).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body:?}");
     assert_eq!(code_of(&body), "INVALID_ARGUMENT");
-}
-
-/// The revoked principal keeps reading through its own originally issued
-/// cursor; this helper exists to keep the tamper assertion in one place.
-fn stack_leader<'a>(_stack: &'a GroupStack, app: &'a Router) -> &'a Router {
-    app
 }
 
 /// Subscriptions recover to the authorized snapshot, end boundedly on a

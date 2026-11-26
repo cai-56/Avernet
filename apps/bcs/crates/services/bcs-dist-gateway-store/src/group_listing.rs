@@ -268,7 +268,7 @@ async fn materialize(
         .create_document(&key, &value)
         .await
         .map_err(|e| from_read(&e))?;
-    if matches!(outcome, bcs_store_api::WriteOutcome::Applied { .. }) {
+    if matches!(outcome, WriteOutcome::Applied { .. }) {
         return Ok((snapshot, cut));
     }
     // The cut already exists: the digest covered the identity fields, so the
@@ -312,6 +312,18 @@ impl GroupListingPort for StoreTaskReader {
         if query.statuses.len() > 8 {
             return Err(invalid("status_filter_budget"));
         }
+        // One policy for every page shape (plan T8): a reader without a
+        // configured signing key serves no group listing at all — fail fast,
+        // before any collect or cut materialization, rather than answering a
+        // single page that then cannot continue.
+        if shared
+            .config
+            .cursor_secret
+            .as_ref()
+            .is_none_or(|key| key.is_empty())
+        {
+            return Err(not_applied("cursor_secret_unconfigured"));
+        }
         let (snapshot, cut) = materialize(shared, scope, group, &query.statuses, limit).await?;
         let total = snapshot.total;
         let rows: Vec<GroupIndexRow> = snapshot.rows[..(limit as usize).min(snapshot.rows.len())]
@@ -337,13 +349,16 @@ impl GroupListingPort for StoreTaskReader {
     ) -> Result<GroupIndexPage, StoreError> {
         let shared = &self.shared;
         let claims = page::decode(token, &shared.config.cursor_secret)?;
+        // The group surface has no caller-derived filter here: the filter
+        // binding is real below, against the materialized snapshot the cursor
+        // pages through (`None` tells `verify` to skip the vacuous check).
         page::verify(
             &claims,
             "group",
             &scope.tenant.0,
             &scope.principal.0,
             &group.0,
-            &claims.statuses,
+            None,
             page::GROUP_SORT,
             now.0,
         )?;
