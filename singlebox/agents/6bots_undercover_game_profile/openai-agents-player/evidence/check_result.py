@@ -7,7 +7,11 @@ from pathlib import Path
 import re
 import runpy
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from ballot import public_clues, resolve_ballot, sparse_turn
 
 REFEREE = Path(__file__).resolve().parents[2] / "referee/skills/undercover-game-referee/scripts/undercover.py"
 
@@ -64,7 +68,132 @@ def workflow_progress(session, referee, run_id, cli):
             "completed_nodes": total - len(outstanding), "total_nodes": total, "outstanding": outstanding}
 
 
-def check_result(session, profile, cli, *, include_summary=False, workflow=None):
+def assigned_turns(state, seat):
+    expected = {}
+    for rnd in state["rounds"]:
+        if seat not in rnd["order"]:
+            continue
+        for label, stage in (("regular", rnd), ("pk", rnd.get("pk"))):
+            if not stage:
+                continue
+            for kind, field in (("speak", "speeches"), ("vote", "votes")):
+                if kind == "speak" and seat not in stage["order"]:
+                    continue
+                key = (rnd["round"], label, f"{kind}_{seat}")
+                if key in expected or str(seat) not in stage[field]:
+                    raise ValueError("Missing or repeated referee entry for an assigned player turn")
+                expected[key] = (rnd["order"], stage["order"], stage[field][str(seat)])
+    return expected
+
+
+def player_deliveries(log, session, seat):
+    decisions = {"vote_evidence", "forced_pk_vote", "fallback_pk_draw", "fallback_abstain"}
+    deliveries = {}
+    with log.open(encoding="utf-8") as stream:
+        for line in stream:
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(row, dict) or row.get("session_id") != session:
+                continue
+            if row.get("node") not in (f"speak_{seat}", f"vote_{seat}"):
+                continue
+            if row.get("event") in decisions | {"accepted", "final", "aborted", "error"}:
+                deliveries.setdefault((row["run_id"], row["node"]), []).append(row)
+    for (delivery, name), events in deliveries.items():
+        match = re.fullmatch(r"smnode-(sm-[a-f0-9-]{36})-" + name + r"-([0-9]+)", delivery)
+        names = [event["event"] for event in events]
+        if (not match or names[0] != "accepted" or names[-1] != "final" or len(names) > 3
+                or (len(names) == 3 and names[1] not in decisions)):
+            raise ValueError("Expected one accepted and one final event per SDK delivery")
+        yield match[1], name, delivery, int(match[2]), events[1] if len(events) == 3 else None
+
+
+def vote_source(action, game, choices, target, pk):
+    """Return only attribution and public reference numbers, never model text or cards."""
+    if not action:
+        return {"decision": "unattributed"}
+    kind = action["event"]
+    if action.get("seat") != target or (kind == "fallback_abstain") != (target is None):
+        raise ValueError("The SDK decision disagrees with the counted ballot")
+    if kind in ("forced_pk_vote", "fallback_pk_draw") and (not pk or (kind == "forced_pk_vote") != (len(choices) == 1)):
+        raise ValueError("The ballot type is inconsistent with the PK candidates")
+    if kind != "vote_evidence":
+        return {"decision": kind}
+    clues = public_clues(game["history"])
+    refs = action["refs"]
+    if (not isinstance(refs, list) or len(refs) not in (1, 2) or any(r not in clues for r in refs)
+            or clues[refs[0]].seat != target):
+        raise ValueError("The cited public speech does not belong to the counted seat")
+    if sparse_turn(clues):
+        if action["basis"] != "card" or (len(refs) == 2 and clues[refs[1]].seat == target):
+            raise ValueError("Invalid source for a ranked ballot")
+    else:
+        draft = json.dumps({"lead": refs[0], "context": refs[1] if len(refs) == 2 else None})
+        if resolve_ballot(draft, choices, clues) != (target, action["basis"], refs):
+            raise ValueError("The recorded evidence does not support this type of ballot")
+    return {"decision": kind, "basis": action["basis"], "refs": refs}
+
+
+def player_receipt(state, bot, log, cli, judge):
+    """Reconcile every assigned speech and vote, including PK, after the public reveal."""
+    seats = [s["seat"] for s in state["seats"] if s.get("kind") == "bot" and s.get("bot_uuid") == bot]
+    if not bot or len(seats) != 1:
+        raise ValueError("The local Xiaoman identity must occupy exactly one seat")
+    seat = seats[0]
+    expected = assigned_turns(state, seat)
+    turns = []
+    for run_id, name, delivery, attempt, action in player_deliveries(log, state["session_id"], seat):
+        query = ("collaboration", "query", "--run", run_id)
+        graph = cli(*query, "--graph")
+        run = graph["run"]
+        game = run["input"]
+        node = cli(*query, "--node", name)["node"]
+        if (not isinstance(game, dict)
+                or (run["run_id"], run["session_id"], run["created_by"], run["status"], game.get("game")) !=
+                (run_id, state["session_id"], state["referee_uuid"], "completed", "谁是卧底")
+                or (node["run_id"], node["node_id"], node["assignee_bot_id"], node["status"],
+                    node["delivery_request_id"], node["attempt"]) !=
+                (run_id, name, bot, "completed", delivery, attempt)):
+            raise ValueError("BCS session, referee, player or exact delivery does not match the SDK log")
+        voting = name.startswith("vote_")
+        pk = game.get("phase") == "PK 投票" if voting else "本次是 PK" in game["rule"]
+        label = "pk" if pk else "regular"
+        entry = expected.pop((game["round"], label, name), None)
+        if not entry:
+            raise ValueError("Unexpected or repeated SDK turn")
+        living, speakers, saved = entry
+        raw = node["artifact_text"].strip() if isinstance(node["artifact_text"], str) else ""
+        if not raw or raw != saved["raw"]:
+            raise ValueError("BCS player artifact differs from the referee record")
+        turn = {"run": run_id, "round": game["round"], "stage": label, "node": name}
+        if voting:
+            at_vote = {**state, "seats": [{**s, "alive": s["seat"] in living} for s in state["seats"]],
+                       "rounds": [{"pk": {"order": speakers}} if pk else {}]}
+            target, reason = judge["parse_vote"](at_vote, seat, raw)
+            canonical = "我弃权" if reason == "弃权" else f"我投{target}号"
+            if ((target is None and reason != "弃权") or saved["target"] != target
+                    or saved["note"] != reason or raw != canonical or saved["display"] != raw):
+                raise ValueError("The original referee did not count this canonical ballot")
+            turn["ballot"] = raw
+            choices = tuple(n for n in speakers if n != seat)
+            turn.update(vote_source(action, game, choices, target, pk))
+        else:
+            if action:
+                raise ValueError("Unexpected ballot decision in a speech delivery")
+            _, violation = judge["check_text"](state, seat, raw, judge["SPEECH_MAX_CHARS"])
+            turn.update(chars=len(raw), violation=bool(violation or saved["violation"]))
+        turns.append(turn)
+    if not turns or expected:
+        raise ValueError("The SDK log does not cover all assigned speech and vote nodes")
+    votes = [t["ballot"] for t in turns if "ballot" in t]
+    return {"seat": seat, "speeches": len(turns) - len(votes),
+            "speech_violations": sum(t.get("violation", False) for t in turns),
+            "valid_votes": len(votes) - votes.count("我弃权"), "abstentions": votes.count("我弃权"), "turns": turns}
+
+
+def check_result(session, profile, cli, *, include_summary=False, workflow=None, player_log=None):
     group, _, suffix = session.partition(":")
     if not group or not suffix:
         raise ValueError("Use the full BCS game session ID")
@@ -121,6 +250,10 @@ def check_result(session, profile, cli, *, include_summary=False, workflow=None)
         return {**receipt, "status": "published_result_differs"}
     receipt.update(status="verified", result_verified=True, winner=expected["winner"],
                    result_sha256=hashlib.sha256(raw).hexdigest())
+    if player_log is not None:
+        identity = profile.parent / "undercover-player-xiaoman/.bcs/session.json"
+        bot = json.loads(identity.read_text(encoding="utf-8"))["bot_uuid"]
+        receipt["player"] = player_receipt(state, bot, player_log, cli, judge)
     if include_summary:
         receipt["public_summary"] = published["summary"]
     return receipt
@@ -135,6 +268,7 @@ def main():
     parser.add_argument("--cli", default="bcs-cli", help="Path to the original bcs-cli")
     parser.add_argument("--show-summary", action="store_true", help="Print the verified public reveal and ballot history")
     parser.add_argument("--workflow", metavar="RUN", help="Show live node status for a speech or vote workflow on this table")
+    parser.add_argument("--player-log", type=Path, help="After settlement, reconcile SDK log, BCS nodes and referee entries")
     args = parser.parse_args()
     profile = args.runtime.resolve() / "profiles/undercover-referee"
     env = dict(os.environ, BOT_DATA_DIR=str(profile), OPENCLAW_DATA_DIR=str(profile))
@@ -148,12 +282,13 @@ def main():
 
     try:
         if args.rules:
-            if args.show_summary or args.workflow:
-                parser.error("--show-summary and --workflow need a session ID")
+            if args.show_summary or args.workflow or args.player_log:
+                parser.error("--show-summary, --workflow and --player-log need a session ID")
             rules = referee_rules(profile)
             print(json.dumps(rules, ensure_ascii=False))
             return 0 if rules["rules_match"] else 1
-        receipt = check_result(args.session, profile, cli, include_summary=args.show_summary, workflow=args.workflow)
+        receipt = check_result(args.session, profile, cli, include_summary=args.show_summary, workflow=args.workflow,
+                               player_log=args.player_log)
     except (OSError, ValueError, TypeError, KeyError, IndexError, subprocess.TimeoutExpired) as error:
         parser.exit(2, f"Could not verify the game: {error}\n")
     summary = receipt.pop("public_summary", None)

@@ -7,7 +7,7 @@ import shutil
 from tempfile import TemporaryDirectory
 import unittest
 
-from evidence.check_result import REFEREE, check_result, referee_rules
+from evidence.check_result import REFEREE, check_result, player_receipt, referee_rules
 
 
 class PublishedResultTest(unittest.TestCase):
@@ -146,3 +146,86 @@ class PublishedResultTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_result(self.sid, self.profile, self.cli)
         self.assertTrue(all(call == ("session", "get", self.sid) for call in self.calls))
+
+
+class PlayerReceiptTest(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.log = Path(temp.name) / "worker.log"
+        self.judge = runpy.run_path(str(REFEREE))
+        self.sid = "table:deadbeef"
+        self.seat = "sdk"
+        self.state = {
+            "session_id": self.sid, "referee_uuid": "manager", "human_actor_id": "human",
+            "words": {"civilian": "词甲", "undercover": "词乙"},
+            "seats": [{"seat": i, "kind": "bot" if i != 2 else "human", "display": f"{i}号",
+                       "bot_uuid": bot, "alive": i != 2, "word": "词甲"}
+                      for i, bot in enumerate((self.seat, "", "other"), 1)],
+            "rounds": [{"round": 1, "order": [1, 2, 3],
+                        "speeches": {"1": {"raw": "一条发言", "violation": None}},
+                        "votes": {"1": {"raw": "我投2号", "display": "我投2号", "target": 2, "note": None}},
+                        "pk": {"order": [2, 3], "speeches": {},
+                               "votes": {"1": {"raw": "我投3号", "display": "我投3号", "target": 3, "note": None}}}}],
+        }
+        self.runs, self.nodes, self.events = {}, {}, []
+        for i, (name, raw) in enumerate([("speak_1", "一条发言"), ("vote_1", "我投2号"), ("vote_1", "我投3号")]):
+            run = f"sm-00000000-0000-0000-0000-{i:012d}"
+            delivery = f"smnode-{run}-{name}-0"
+            game = {"game": "谁是卧底", "round": 1, "rule": "请发言",
+                    "history": [{"round": 1, "speeches": [{"seat": 2, "text": "公开引文"}]}]}
+            if i:
+                game["phase"] = "投票" if i == 1 else "PK 投票"
+            self.runs[run] = {"run_id": run, "session_id": self.sid, "created_by": "manager",
+                              "status": "completed", "input": game}
+            self.nodes[run] = {"run_id": run, "node_id": name, "assignee_bot_id": self.seat, "status": "completed",
+                               "delivery_request_id": delivery, "attempt": 0, "artifact_text": raw}
+            fields = {"node": name, "session_id": self.sid, "run_id": delivery}
+            self.events.append(dict(fields, event="accepted"))
+            if i == 1:
+                self.events.append(dict(fields, event="vote_evidence", seat=2, basis="card", refs=["E1"]))
+            if i == 2:
+                self.events.append(dict(fields, event="fallback_pk_draw", seat=3))
+            self.events.append(dict(fields, event="final"))
+
+    def cli(self, *args):
+        run = args[3]
+        return {"run": self.runs[run]} if args[-1] == "--graph" else {"node": self.nodes[run]}
+
+    def check(self):
+        self.log.write_text("unrelated message\n" + "\n".join(map(json.dumps, self.events)), encoding="utf-8")
+        return player_receipt(self.state, self.seat, self.log, self.cli, self.judge)
+
+    def test_rebuilds_living_seats_and_pk_without_leaking_speech_or_identity(self):
+        self.events.append(dict(self.events[0], session_id="another-session"))
+        receipt = self.check()
+        self.assertEqual((receipt["speeches"], receipt["valid_votes"], receipt["speech_violations"]), (1, 2, 0))
+        self.assertEqual([t.get("decision") for t in receipt["turns"]], [None, "vote_evidence", "fallback_pk_draw"])
+        for private in ("词甲", self.sid, "一条发言", "公开引文", "manager", "smnode-"):
+            self.assertNotIn(private, json.dumps(receipt, ensure_ascii=False))
+
+    def test_rejects_cross_session_or_misattributed_delivery(self):
+        run = next(iter(self.runs))
+        for obj, field, value in ((self.runs[run], "session_id", "another-session"),
+                                  (self.runs[run], "created_by", "other-bot"),
+                                  (self.nodes[run], "delivery_request_id", "another-attempt"),
+                                  (self.nodes[run], "attempt", 1), (self.nodes[run], "assignee_bot_id", "other"),
+                                  (self.nodes[run], "artifact_text", "被改写的发言"),
+                                  (self.events[3], "seat", 3), (self.events[3], "refs", ["E2"]),
+                                  (self.events[-1], "event", "aborted")):
+            previous, obj[field] = obj[field], value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                self.check()
+            obj[field] = previous
+
+    def test_detects_missing_duplicate_or_miscounted_turn(self):
+        self.events.append(self.events[-1])
+        with self.assertRaises(ValueError):
+            self.check()
+        self.events.pop()
+        self.state["rounds"][0]["pk"]["votes"]["1"]["target"] = 2
+        with self.assertRaises(ValueError):
+            self.check()
+        self.events = self.events[:-3]
+        with self.assertRaisesRegex(ValueError, "does not cover"):
+            self.check()
