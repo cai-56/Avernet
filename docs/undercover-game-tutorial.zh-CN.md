@@ -150,7 +150,7 @@ BCS 和 Frontend 应显示 `Running`，健康检查应成功返回。随后可�
 
 `Running` 只说明进程在运行；要继续开局，还应确认 onboard 成功且使用了真实模型配置。
 
-要让不同引擎同桌，请在六个 Bot 都就绪后，按[接入笔记](../singlebox/agents/6bots_undercover_game_profile/openai-agents-player/README.md#启动)用 Python OpenAI Agents SDK 接替小满。看到玩家连接成功后，继续第 6 步。
+要让不同引擎同桌，请在六个 Bot 都就绪后，按[接入笔记](../singlebox/agents/6bots_undercover_game_profile/openai-agents-player/README.md#把小满接到自己的牌桌)用 Python OpenAI Agents SDK 接替小满。看到玩家连接成功后，继续第 6 步。
 
 ## 6. 创建游戏协作群
 
