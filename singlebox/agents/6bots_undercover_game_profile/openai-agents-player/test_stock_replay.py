@@ -5,7 +5,7 @@ from pathlib import Path
 import runpy
 import unittest
 
-from evidence.verify_free_table import REFEREE, verify_first_use, verify_owner_use, verify_stock
+from evidence.verify_free_table import REFEREE, verify_first_use, verify_owner_use, verify_player_games, verify_stock
 
 
 class StockReplayTest(unittest.TestCase):
@@ -14,6 +14,66 @@ class StockReplayTest(unittest.TestCase):
         path = Path(__file__).parent / "evidence/grounded-games.json"
         cls.sample = json.loads(path.read_text(encoding="utf-8"))
         cls.parse_vote = staticmethod(runpy.run_path(str(REFEREE))["parse_vote"])
+
+    def test_model_referee_receipts_match_live_seats_and_available_citations(self):
+        path = Path(__file__).parent / "evidence/player-games.json"
+        sample = json.loads(path.read_text(encoding="utf-8"))
+        stats = verify_player_games(sample, self.parse_vote)
+        self.assertEqual((stats["games"], stats["workflows"], stats["nodes"]), (3, 22, 135))
+        self.assertEqual((stats["speeches"], stats["speech_violations"], stats["valid_votes"]), (6, 0, 6))
+        for change in ("missing game", "duplicate", "lost turn", "changed text", "wrong round", "future citation",
+                       "wrong seat", "lost node", "different ballot", "direct"):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                data = copy.deepcopy(sample)
+                room = data["sessions"][1]
+                if change == "missing game":
+                    data["sessions"].pop()
+                elif change == "duplicate":
+                    data["sessions"][2] = room
+                elif change == "lost turn":
+                    room["turns"].pop()
+                elif change == "changed text":
+                    room["public_history_at_last_sdk_vote"][0]["speeches"][-1]["text"] += "。"
+                elif change == "wrong round":
+                    room["turns"][1]["round"] = 2
+                elif change == "future citation":
+                    room["turns"][1]["refs"][1] = "E7"
+                elif change == "wrong seat":
+                    room["turns"][1]["refs"][0] = "E1"
+                elif change == "lost node":
+                    room["workflows"][1]["completed"].remove("vote_6")
+                elif change == "different ballot":
+                    room["tally"][0]["target"] = 1
+                else:
+                    data["stock_referee_direct_transport"] = True
+                verify_player_games(data, self.parse_vote)
+
+    def test_pk_deadline_observations_reparse_with_the_original_referee(self):
+        path = Path(__file__).parent / "evidence/pk-deadline.jsonl"
+        pairs = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([p["case"] for p in pairs], ["slow_pk", "invalid_pk", "forced_pk", "normal_pk",
+                                                     "incomplete_pk", "slow_regular"])
+        for pair in pairs:
+            case = pair["case"]
+            order = [1, 4] if case == "forced_pk" else [1, 2]
+            state = {"seats": [{"seat": n, "kind": "bot", "alive": True, "bot_uuid": f"bot-{n}"} for n in (1, 2, 4)],
+                     "rounds": [{} if case == "slow_regular" else {"pk": {"order": order}}]}
+            for revision in ("before", "after"):
+                row = pair[revision]
+                success = case in ("slow_regular", "normal_pk") or (revision == "after" and case != "incomplete_pk")
+                self.assertEqual(row["status"], "completed" if success else "failed")
+                self.assertTrue(row["stable_on_reread"])
+                self.assertEqual(self.parse_vote(state, 4, row["artifact"] or ""), (row["parsed"], row["note"]))
+                self.assertEqual(row["events"][-1]["event"], "final" if success else "error")
+                if success:
+                    self.assertLess(row["events"][-1]["elapsed_ms"], row["timeout_ms"])
+                    if case == "slow_regular":
+                        self.assertEqual(row["artifact"], "我弃权")
+                    else:
+                        self.assertIn(row["parsed"], set(order) - {4})
+                else:
+                    self.assertIsNone(row["artifact"])
+        self.assertEqual(pairs[2]["after"]["requests"], 0)
 
     def test_first_use_binds_both_terminal_records_and_both_clocks(self):
         folder = Path(__file__).parent / "evidence"

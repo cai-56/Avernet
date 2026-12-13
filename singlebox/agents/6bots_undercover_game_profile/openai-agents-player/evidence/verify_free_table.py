@@ -368,13 +368,109 @@ def verify(games, turns, parse_vote):
     return totals
 
 
+def verify_player_games(data, parse_vote):
+    """Replay the three local model-referee games from their published receipts and public text."""
+    if __package__:
+        from .check_result import vote_source
+    else:
+        from check_result import vote_source
+
+    rooms = data["sessions"]
+    if (data["mode"] != "referee-model" or data["stock_referee_direct_transport"]
+            or len({r["session_suffix"] for r in rooms}) != len(rooms)
+            or len(rooms) != data["planned_games"]):
+        raise ValueError("Missing, repeated or mislabelled game")
+    totals, seen = Counter(), set()
+    previous = datetime.fromisoformat(data["plan_frozen_locally_utc"]).timestamp() * 1000
+    for room in rooms:
+        sid, result = room["session_suffix"], room["result"]
+        starts = room["human_start_ms"]
+        if (result["session_suffix"] != sid or result["bcs_status"] != "completed"
+                or result["referee_phase"] != "FINISHED" or result["status"] != "verified"
+                or not result["result_verified"] or not re.fullmatch("[a-f0-9]{64}", result["result_sha256"])
+                or not room["same_receipt_on_reread"] or not room["winner_and_all_six_roles_revealed"]
+                or len(starts) != 1 or starts[0] <= previous or room["recovery"]):
+            raise ValueError(f"{sid}: inconsistent start or settlement")
+        previous = starts[0]
+        voter = room["player"]["seat"]
+        turns = {t["run"]: t for t in room["turns"]}
+        tally = {(t["round"], t["stage"]): t for t in room["tally"]}
+        history = room["public_history_at_last_sdk_vote"]
+        hashes = room["speech_sha256"].copy()
+        if (len(turns) != len(room["turns"]) or len(tally) != len(room["tally"])
+                or len(tally) != len(history) or not turns):
+            raise ValueError(f"{sid}: missing or duplicate player delivery")
+        counts, living, speakers, number = Counter(), set(range(1, 7)), [], 0
+        for index, graph in enumerate(room["workflows"]):
+            run, nodes = graph["run"], graph["completed"]
+            stage, rnd = graph["stage"], graph["round"]
+            speaking = index % 2 == 0
+            kind = "speak" if speaking else "vote"
+            if (run in seen or len(nodes) != len(set(nodes)) or graph["kind"] != kind
+                    or stage != "regular" or rnd != index // 2 + 1):
+                raise ValueError(f"{sid}: inconsistent workflow order or nodes")
+            seen.add(run)
+            totals["nodes"] += len(nodes)
+            if speaking:
+                speakers = seats_in(nodes, "speak_", {"collect"})
+                if not set(speakers) <= living or len(speakers) != 7 - rnd:
+                    raise ValueError(f"{sid}: inconsistent surviving seats")
+                living = set(speakers)
+            else:
+                number = rnd
+                if seats_in(nodes, "vote_", {"vote_start", "tally"}) != speakers:
+                    raise ValueError(f"{sid}: speech and voting seats differ")
+            if voter not in living:
+                continue
+            turn = turns.pop(run, None)
+            if not turn or (turn["round"], turn["stage"], turn["node"]) != (rnd, stage, f"{kind}_{voter}"):
+                raise ValueError(f"{sid}: missing or misassigned player turn")
+            if speaking:
+                entry = history[rnd - 1]
+                if entry["round"] != rnd or sorted(s["seat"] for s in entry["speeches"]) != speakers:
+                    raise ValueError(f"{sid}: wrong public history")
+                line = next(s["text"] for s in entry["speeches"] if s["seat"] == voter)
+                if (len(line) != turn["chars"] or not line or (len(line) > 25 and not turn["violation"])
+                        or hashlib.sha256(line.encode()).hexdigest() != hashes.pop(run, None)):
+                    raise ValueError(f"{sid}: wrong speech or length ruling")
+                counts["speeches"] += 1
+                counts["speech_violations"] += int(turn["violation"])
+                continue
+            saved = tally.pop((rnd, stage), None)
+            if not saved or turn["ballot"] != saved["ballot"]:
+                raise ValueError(f"{sid}: SDK ballot differs from the tally")
+            target = saved["target"]
+            adjudicate(parse_vote, (sid, rnd, stage), voter, speakers, None, turn["ballot"], target)
+            choices = tuple(s for s in speakers if s != voter)
+            action = dict(turn, event=turn["decision"], seat=target)
+            if action["event"] != "vote_evidence":
+                raise ValueError(f"{sid}: expected a cited ballot")
+            vote_source(action, {"history": history[:rnd]}, choices, target, False)
+            counts["valid_votes"] += 1
+        if (hashes or tally or turns or number != result["round"] or len(room["workflows"]) != 2 * number
+                or any(counts[k] != room["player"][k] for k in
+                       ("speeches", "speech_violations", "valid_votes", "abstentions"))):
+            raise ValueError(f"{sid}: unmatched records or inconsistent totals")
+        totals.update(counts)
+    totals.update(games=len(rooms), workflows=len(seen))
+    return totals
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--stock-referee", action="store_true", help="replay the recorded stock-referee settings separately")
     mode.add_argument("--model-referee", action="store_true", help="replay the local Qwen3 mixed tables")
+    mode.add_argument("--player-games", action="store_true", help="check the three Dec 13 model-referee receipts")
     args = parser.parse_args()
     parse_vote = runpy.run_path(str(REFEREE))["parse_vote"]
+    if args.player_games:
+        data = json.loads((HERE / "player-games.json").read_text(encoding="utf-8"))
+        stats = verify_player_games(data, parse_vote)
+        print(f"Optional model-referee: {stats['games']} games, {stats['workflows']} workflows, "
+              f"{stats['nodes']} completed nodes. SDK: {stats['valid_votes']} valid cited ballots, "
+              f"{stats['speeches']} speeches, {stats['speech_violations']} recorded violations.")
+        raise SystemExit(0)
     if args.stock_referee:
         history = json.loads((HERE / "grounded-games.json").read_text(encoding="utf-8"))
         evidence = json.loads((HERE / "stock-acceptance.json").read_text(encoding="utf-8"))
