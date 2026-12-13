@@ -1,0 +1,115 @@
+{
+  "direct_game": {
+    "plan": {
+      "frozen_utc": "2026-12-13T14:38:49.699031+00:00",
+      "pin": "de146065a53c2cc24647f3d456e73eb8baaa2e63",
+      "script_sha256": "41076268c5958a359b2e93474d595768465accaa61a2c5246ddaf6731be55827",
+      "planned_games": 1,
+      "opening_seconds": 230,
+      "idle_seconds": 240,
+      "workflow_after_start_limit": 300,
+      "hard_limit": 1600,
+      "model": "avernet-2611-qwen35:stock-greedy",
+      "sample_temperature": 0,
+      "context": 65536,
+      "thinking": false,
+      "policy": "default; direct ollama; join_table.sh --play; one simulated human start only on invitation; assigned nodes only; no recovery"
+    },
+    "entry": {
+      "stage": "direct_play_no_practice",
+      "release": "de146065a53c2cc24647f3d456e73eb8baaa2e63",
+      "launcher_sha256": "288f37b3974467eab812cdb6562cf2d6b9baeea2352aade12643c12adfe97dd4",
+      "policy": "default",
+      "unchanged_at_admission": true
+    },
+    "handoff_seconds": 19.458,
+    "start_ms": [
+      1797172794590
+    ],
+    "summary": {
+      "number": 1,
+      "session_suffix": "377bbe64",
+      "pr_head": "de146065a53c2cc24647f3d456e73eb8baaa2e63",
+      "session_status": "running",
+      "referee_phase": null,
+      "round": null,
+      "reason": "no_original_workflow_in_300_seconds",
+      "normal_human_actions": 0,
+      "recovery_messages": 0,
+      "original_referee_run_count": 0,
+      "worker_received": 0,
+      "replacement_seat": null,
+      "worker_totals": {
+        "speeches": 0,
+        "speech_violations": 0,
+        "valid_votes": 0,
+        "abstentions": 0,
+        "invalid_votes": 0
+      },
+      "candidate_pin": {
+        "main.py": "08e66da0efa3e4209624b9051a8f45f169658e229e5c790815527c058aff4dbf",
+        "bcn.py": "4cdf55e02c74bc7685d70654d56679fb11ae6f62aea04431668bbb5c89fbe7d4",
+        "player.py": "8ee02d62d7508ce7f1cfc9ed1f6800a1c0b81669a8b889e012170c1bba1e1546",
+        "requirements.txt": "177ad92fc6adb24f18e02fea4d5beda58c69453f307e5e095285bb11bb321b22",
+        "constraints.txt": "ac8a616ea04ccdc3196f483500475220c7614334d760dacf22c3657fce203c92",
+        "ballot.py": "0fc3afa5e22a5dbc3a5c5d2145216716cc20439ba2b5cf15cafa74226939ae9d"
+      },
+      "referee_adapter": "stock",
+      "seconds_after_start": 307.7
+    },
+    "rule_samples_to_cutoff": 116,
+    "six_files_unchanged": true,
+    "restored": {
+      "stage": "original_seat_restored",
+      "same_model_config": true,
+      "same_identity": true,
+      "same_other_processes": 5,
+      "identity_active": true,
+      "exit": 130
+    }
+  },
+  "separate_group_exercise": {
+    "stage": "practice_result",
+    "session_suffix": "043b7cbd",
+    "receipt": {
+      "run": "sm-df7aad6b-ec01-48ec-b691-6e31be50a307",
+      "sdk_finals": 2,
+      "speech_chars": 20,
+      "speech_violations": 0,
+      "vote": "我投2号",
+      "timing": {
+        "session_created_at_ms": 1797173212000,
+        "run_created_at_ms": 1797173223873,
+        "run_completed_at_ms": 1797173252308,
+        "elapsed_seconds": 40.308,
+        "within_30_minutes": true
+      }
+    },
+    "wall_seconds": 43.233,
+    "through_reread_seconds": 43.376,
+    "git_pin": "58750de81a6a0e3c9ca21f40244fb69ddd7f4aa2",
+    "model": "avernet-2611-qwen35:stock-greedy",
+    "fresh_venv": true,
+    "local_wheels": true,
+    "original_seat_restored": true,
+    "same_model_config": true,
+    "same_identity": true,
+    "same_other_processes": 5,
+    "both_receipts_equal": true,
+    "rules_checked": true,
+    "receipt_export": {
+      "line_bytes": [
+        313,
+        313
+      ],
+      "line_sha256": [
+        "3124d9c15fd0070cb453ce7855045f6c1ba9616d05fc9366d876a4284cbc2259",
+        "3124d9c15fd0070cb453ce7855045f6c1ba9616d05fc9366d876a4284cbc2259"
+      ]
+    },
+    "captured_lines": [
+      "{\"run\": \"sm-df7aad6b-ec01-48ec-b691-6e31be50a307\", \"sdk_finals\": 2, \"speech_chars\": 20, \"speech_violations\": 0, \"vote\": \"我投2号\", \"timing\": {\"session_created_at_ms\": 1797173212000, \"run_created_at_ms\": 1797173223873, \"run_completed_at_ms\": 1797173252308, \"elapsed_seconds\": 40.308, \"within_30_minutes\": true}}",
+      "{\"run\": \"sm-df7aad6b-ec01-48ec-b691-6e31be50a307\", \"sdk_finals\": 2, \"speech_chars\": 20, \"speech_violations\": 0, \"vote\": \"我投2号\", \"timing\": {\"session_created_at_ms\": 1797173212000, \"run_created_at_ms\": 1797173223873, \"run_completed_at_ms\": 1797173252308, \"elapsed_seconds\": 40.308, \"within_30_minutes\": true}}"
+    ]
+  }
+}

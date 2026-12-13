@@ -5,7 +5,9 @@ from pathlib import Path
 import runpy
 import unittest
 
-from evidence.verify_free_table import REFEREE, verify_first_use, verify_owner_use, verify_player_games, verify_stock
+from evidence.verify_free_table import (
+    REFEREE, verify_direct_check, verify_first_use, verify_owner_use, verify_player_games, verify_stock,
+)
 
 
 class StockReplayTest(unittest.TestCase):
@@ -14,6 +16,22 @@ class StockReplayTest(unittest.TestCase):
         path = Path(__file__).parent / "evidence/grounded-games.json"
         cls.sample = json.loads(path.read_text(encoding="utf-8"))
         cls.parse_vote = staticmethod(runpy.run_path(str(REFEREE))["parse_vote"])
+
+    def test_successful_practice_cannot_replace_a_failed_default_game(self):
+        folder = Path(__file__).parent / "evidence"
+        pins = json.loads((folder / "player-games.json").read_text(encoding="utf-8"))["worker_sha256"]
+        data = json.loads((folder / "direct-dec13.json").read_text(encoding="utf-8"))
+        self.assertEqual(verify_direct_check(data, pins), (307.7, 40.308))
+        summary = data["direct_game"]["summary"]
+        for name, value in (("session_status", "completed"), ("worker_received", 1),
+                            ("session_suffix", data["separate_group_exercise"]["session_suffix"])):
+            previous, summary[name] = summary[name], value
+            with self.subTest(field=name), self.assertRaises(ValueError):
+                verify_direct_check(data, pins)
+            summary[name] = previous
+        data["separate_group_exercise"]["receipt"]["timing"]["elapsed_seconds"] = 5
+        with self.assertRaises(ValueError):
+            verify_direct_check(data, pins)
 
     def test_model_referee_receipts_match_live_seats_and_available_citations(self):
         path = Path(__file__).parent / "evidence/player-games.json"

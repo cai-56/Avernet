@@ -368,6 +368,26 @@ def verify(games, turns, parse_vote):
     return totals
 
 
+def verify_direct_check(data, worker_pin):
+    """Keep the failed default game and the separate, timed exercise distinct."""
+    game, exercise = data["direct_game"], data["separate_group_exercise"]
+    plan, summary = game["plan"], game["summary"]
+    if (plan["planned_games"] != 1 or summary["pr_head"] != plan["pin"]
+            or game["entry"]["release"] != plan["pin"] or game["entry"]["policy"] != "default"
+            or summary["candidate_pin"] != worker_pin or not game["six_files_unchanged"]
+            or len(game["start_ms"]) != 1 or summary["recovery_messages"] or summary["worker_received"]
+            or summary["session_status"] != "running" or summary["referee_phase"] is not None
+            or summary["original_referee_run_count"] or summary["seconds_after_start"] < plan["workflow_after_start_limit"]
+            or not game["restored"]["identity_active"] or summary["session_suffix"] == exercise["session_suffix"]):
+        raise ValueError("Unexpected direct game outcome or mixed-up sessions")
+    receipt = verify_receipt_pair([line.encode() for line in exercise["captured_lines"]], exercise["receipt_export"])
+    if (receipt != exercise["receipt"] or not exercise["original_seat_restored"] or not exercise["same_identity"]
+            or not exercise["same_model_config"] or exercise["same_other_processes"] != 5
+            or exercise["model"] != plan["model"] or exercise["wall_seconds"] > exercise["through_reread_seconds"]):
+        raise ValueError("The exercise differs from the retrieved receipt or handoff record")
+    return summary["seconds_after_start"], receipt["timing"]["elapsed_seconds"]
+
+
 def verify_player_games(data, parse_vote):
     """Replay the three local model-referee games from their published receipts and public text."""
     if __package__:
@@ -467,6 +487,10 @@ if __name__ == "__main__":
     if args.player_games:
         data = json.loads((HERE / "player-games.json").read_text(encoding="utf-8"))
         stats = verify_player_games(data, parse_vote)
+        direct = json.loads((HERE / "direct-dec13.json").read_text(encoding="utf-8"))
+        stopped, elapsed = verify_direct_check(direct, data["worker_sha256"])
+        print(f"Direct referee: 0/1 games completed. No workflow after {stopped}s, no SDK task.")
+        print(f"Separate practice: 2 verified SDK deliveries in {elapsed:.3f}s on BCS. Seat restored.")
         print(f"Optional model-referee: {stats['games']} games, {stats['workflows']} workflows, "
               f"{stats['nodes']} completed nodes. SDK: {stats['valid_votes']} valid cited ballots, "
               f"{stats['speeches']} speeches, {stats['speech_violations']} recorded violations.")
