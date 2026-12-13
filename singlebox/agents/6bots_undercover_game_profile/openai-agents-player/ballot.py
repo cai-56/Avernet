@@ -12,6 +12,10 @@ class Clue:
     text: str
 
 
+def speech_fingerprint(line: str) -> str:
+    return "".join(char.casefold() for char in line if char.isalnum())
+
+
 def public_clues(history: object) -> dict[str, Clue]:
     clues = {}
     for entry in history if isinstance(history, list) else []:
@@ -62,7 +66,7 @@ def ballot_instructions(clues: dict[str, Clue], choices: tuple[int, ...]) -> str
         "程序会投给它的作者。若同一人在两个不同回合的描述真正矛盾，context 填他的另一条引文编号。"
         "若 lead 偏离其他人的共同描述，context 填另一席可作对照的引文编号。"
         "若 lead 与本人词牌的具体特征相悖，context 填 null。"
-        "缺少细节、换角度和不同场景本身不是矛盾。不要把先投谁、说话长短当证据。"
+        "复述、标点变化、缺少细节、换角度和不同场景本身不是矛盾。不要把先投谁、说话长短当证据。"
         "只填现有引文编号，不写座位号和推理过程。可用作 lead 的编号："
         + "、".join(ref for ref, clue in clues.items() if clue.seat in choices)
         + "。按席位排列的公开引文如下。\n"
@@ -110,4 +114,6 @@ def resolve_ballot(draft: str, choices: tuple[int, ...], clues: dict[str, Clue])
         return first.seat, "comparison", [lead, context]
     if first.turn == other.turn or "?" in first.turn or "?" in other.turn:
         raise ValueError("vote_evidence_turn")
+    if speech_fingerprint(first.text) == speech_fingerprint(other.text):
+        raise ValueError("vote_evidence_repeat")
     return first.seat, "contradiction", [lead, context]

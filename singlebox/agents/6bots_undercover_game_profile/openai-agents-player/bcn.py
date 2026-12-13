@@ -10,7 +10,7 @@ import time
 from typing import Protocol
 from uuid import uuid4
 
-from player import GameTask, InvalidOutput, InvalidTask, parse_task
+from player import GameTask, InvalidOutput, InvalidTask, parse_task, reserve_vote
 
 LOG = logging.getLogger(__name__)
 
@@ -248,28 +248,29 @@ class BotConnection:
         def consume_result(task: asyncio.Task) -> None:
             if not task.cancelled():
                 task.exception()
-                if run.outcome in {"aborted", "timeout", "disconnected", "abstained_at_deadline"}:
+                if run.outcome in {"aborted", "timeout", "disconnected", "fallback_at_deadline"}:
                     run_audit("late_result_discarded")
 
         worker = None
         try:
             deadline = run.started + run.timeout
-            can_abstain = run.game_task.kind == "vote" and run.game_task.allow_abstain
-            # Leave time to deliver the legal abstention while BCS still accepts the result.
-            reserve = min(1.0, run.timeout / 5) if can_abstain else 0.0
+            backup = reserve_vote(run.game_task, run.session)
+            # Reserve delivery time only when the player has a legal fallback.
+            reserve = min(1.0, run.timeout / 5) if backup is not None else 0.0
             model_budget = deadline - time.monotonic() - reserve
             if model_budget > 0:
                 worker = asyncio.create_task(self.decide(run.game_task, run.session, run_audit))
                 worker.add_done_callback(consume_result)
                 await asyncio.wait({worker}, timeout=model_budget)
-            if time.monotonic() >= deadline or (not can_abstain and (worker is None or not worker.done())):
+            unanswered = worker is None or not worker.done()
+            if time.monotonic() >= deadline or (unanswered and backup is None):
                 if self.claim(run, "timeout"):
                     await self.run_event(run, "error", errorCode="TIMEOUT", errorMessage="player run timed out")
                 return
-            if worker is None or not worker.done():
-                if self.claim(run, "abstained_at_deadline"):
-                    run_audit("fallback_abstain", reason="model_deadline")
-                    await self.run_event(run, "final", content="我弃权", stopReason="complete")
+            if unanswered:
+                if self.claim(run, "fallback_at_deadline"):
+                    reply = backup.submit(run_audit, "model_deadline")
+                    await self.run_event(run, "final", content=reply, stopReason="complete")
                 return
             try:
                 reply = worker.result()

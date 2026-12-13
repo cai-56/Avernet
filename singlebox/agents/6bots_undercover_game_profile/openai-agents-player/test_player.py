@@ -25,6 +25,17 @@ VOTE = (
 )
 
 
+def pk_task(*, choices=(1, 2), snapshots=((1, 2),), current=1):
+    history = [{"round": current, "stage": "pk", "speeches": [
+        {"seat": seat, "text": f"第{seat}条公开线索"} for seat in speakers
+    ]} for speakers in snapshots]
+    data = json.dumps({"round": 1, "phase": "PK 投票", "history": history}, ensure_ascii=False)
+    return (VOTE.replace("第 1 轮投票", "第 1 轮 PK 投票")
+            .replace("或「我弃权」", "，禁止弃权")
+            .replace("可以投：1号、2号", "可以投：" + "、".join(f"{seat}号" for seat in choices))
+            .replace('{"round": 1}', data))
+
+
 class Socket:
     def __init__(self):
         self.sent = []

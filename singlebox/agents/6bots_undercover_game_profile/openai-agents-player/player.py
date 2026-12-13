@@ -13,7 +13,7 @@ import time
 from agents import Agent, ModelBehaviorError, ModelSettings, OpenAIChatCompletionsModel, OpenAIResponsesModel, Runner
 from openai import APIConnectionError, APIError, AsyncOpenAI, InternalServerError, RateLimitError
 
-from ballot import Clue, ballot_instructions, public_clues, resolve_ballot, sparse_turn
+from ballot import Clue, ballot_instructions, public_clues, resolve_ballot, sparse_turn, speech_fingerprint
 
 NODE = re.compile(r"\[State Machine Task\]\r?\nnode_id:[ \t]*(\w+)\b")
 WORD = re.compile(r"(?:你的)?词是【([^】\r\n]+)】")
@@ -202,10 +202,6 @@ def node_input(task: GameTask) -> dict:
     return public if isinstance(public, dict) else {}
 
 
-def speech_fingerprint(line: str) -> str:
-    return "".join(char.casefold() for char in line if char.isalnum())
-
-
 def echoes(line: str, heard: set[str]) -> bool:
     normalized = speech_fingerprint(line)
     return normalized in heard or any(
@@ -270,16 +266,38 @@ def speech_review(task: GameTask, line: str) -> SpeechReview | None:
     return SpeechReview(prompt, heard, sources, pk)
 
 
-def pk_outage_choice(task: GameTask, session_id: str, clues: dict[str, Clue]) -> int | None:
-    round_number = node_input(task).get("round")
-    if type(round_number) is not int or (task.deadline is not None and task.deadline <= time.monotonic()):
+@dataclass(frozen=True)
+class ReserveVote:
+    # None is an explicit abstention. PK always has an eligible target.
+    seat: int | None
+
+    def submit(self, audit: Callable[..., None], reason: str, **fields) -> str:
+        if self.seat is None:
+            audit("fallback_abstain", reason=reason, **fields)
+            return "我弃权"
+        audit("fallback_pk_draw", reason=reason, seat=self.seat, **fields)
+        return f"我投{self.seat}号"
+
+
+def reserve_vote(task: GameTask, session_id: str) -> ReserveVote | None:
+    """A legal last resort, only for a ballot with enough current public context."""
+    if task.kind != "vote" or (task.deadline is not None and task.deadline <= time.monotonic()):
+        return None
+    if task.allow_abstain:
+        return ReserveVote(None)
+    public = node_input(task)
+    round_number, history = public.get("round"), public.get("history")
+    if (type(round_number) is not int or round_number < 1 or not isinstance(history, list) or not history
+            or public.get("phase", "PK 投票") != "PK 投票"):
         return None
     seats = sorted(set(task.choices) - {task.seat})
-    heard = {clue.seat for clue in clues.values() if clue.turn == f"{round_number}.pk"}
-    if not seats or not heard.issuperset(seats):
+    # Do not assemble a complete slate by mixing older rounds or partial PK snapshots.
+    latest = public_clues(history[-1:])
+    heard = {clue.seat for clue in latest.values() if clue.turn == f"{round_number}.pk"}
+    if not seats or not heard.issuperset(seats) or len(seats) != len(task.choices):
         return None
     # PK forbids abstention. A draw stays stable across redelivery and carries no claim of semantic evidence.
-    return random.Random(f"{session_id}/{round_number}/{task.node}").choice(seats)
+    return ReserveVote(random.Random(f"{session_id}/{round_number}/{task.node}").choice(seats))
 
 
 def vote_request(task: GameTask) -> tuple[str, dict[str, Clue]]:
@@ -411,6 +429,10 @@ class AgentsPlayer:
                 prompt += f"\n仅供检查禁词，你自己收到的牌词是【{own_word}】。不得在遗言中提到它。"
         quote = eulogy_quote(task, own_seat, own_word) if task.kind == "eulogy" and own_seat and own_word else None
         pk_vote = task.kind == "vote" and not task.allow_abstain
+        reserve = reserve_vote(task, session_id)
+        if pk_vote and len(task.choices) == 1 and reserve is not None:
+            audit("forced_pk_vote", seat=task.choices[0])
+            return f"我投{task.choices[0]}号"
         agent = self.speaker if task.kind in ("speech", "eulogy") else self.agent
         if clues:
             agent = self.card_matcher if sparse_turn(clues) else self.long_response
@@ -455,14 +477,8 @@ class AgentsPlayer:
                     agent = without_chat_reasoning(agent)
                     audit("vote_reasoning_retry", attempt=2)
             except (APIConnectionError, InternalServerError, RateLimitError) as error:
-                if task.kind == "vote" and task.allow_abstain:
-                    audit("fallback_abstain", reason=type(error).__name__, attempt=attempt)
-                    return "我弃权"
-                if pk_vote:
-                    seat = pk_outage_choice(task, session_id, clues)
-                    if seat is not None:
-                        audit("fallback_pk_draw", reason=type(error).__name__, seat=seat, attempt=attempt)
-                        return validate_output(task, f"我投{seat}号", own_word, own_seat)
+                if reserve is not None:
+                    return reserve.submit(audit, type(error).__name__, attempt=attempt)
                 if quote is not None:
                     audit("fallback_eulogy", reason=type(error).__name__, attempt=attempt)
                     return quote
@@ -489,17 +505,16 @@ class AgentsPlayer:
                 return reply
             except InvalidOutput as error:
                 audit("draft_rejected", reason=str(error), attempt=attempt)
-                if attempt == attempt_limit:
-                    if task.kind == "vote" and task.allow_abstain:
-                        audit("fallback_abstain", reason=str(error), attempt=attempt)
-                        return "我弃权"
+                skip_retry = (attempt == 2 and pk_vote and (task.deadline is None or
+                              task.deadline - time.monotonic() <= max(1.0, longest_request)))
+                if skip_retry:
+                    audit("retry_skipped", reason="insufficient_run_budget", attempt=3)
+                if attempt == attempt_limit or skip_retry:
+                    if reserve is not None:
+                        return reserve.submit(audit, str(error), attempt=attempt)
                     if quote is not None:
                         audit("fallback_eulogy", reason=str(error), attempt=attempt)
                         return quote
-                    raise
-                if attempt == 2 and (task.deadline is None or
-                                     task.deadline - time.monotonic() <= max(1.0, longest_request)):
-                    audit("retry_skipped", reason="insufficient_run_budget", attempt=3)
                     raise
                 if attempt == 2 and pk_vote and clues and (self.spark_chat or str(error) == "vote_evidence_ranking"):
                     latest = {clue.seat: (ref, clue.text) for ref, clue in clues.items() if clue.seat in task.choices}
@@ -510,6 +525,8 @@ class AgentsPlayer:
                     audit("pk_reference_retry", attempt=3)
                     continue
                 shape = "按指定的 JSON 格式重交选票和引文编号。" if clues else "重新只交合规的一句。"
+                if str(error) == "vote_evidence_repeat":
+                    shape += "两次原话相同，不能当作矛盾。请对照另一席，或按自己的词判断并把 context 设为 null。"
                 if task.kind == "speech":
                     shape = f"换个角度说自己怎么用它。避开牌词里的每一个字，只写一句不超过 {min(18, task.max_chars)} 字的口语。"
                 prompt += f"\n上一稿未通过规则检查（{error}）。{shape}"

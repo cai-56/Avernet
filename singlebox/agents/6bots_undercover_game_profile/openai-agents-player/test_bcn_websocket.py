@@ -9,7 +9,7 @@ from unittest.mock import patch
 from websockets.asyncio.server import serve
 
 from main import Settings, run
-from test_player import BOT, SESSION, VOTE, abort_task, send_task
+from test_player import BOT, SESSION, VOTE, abort_task, pk_task, send_task
 
 
 class WebSocketTest(unittest.IsolatedAsyncioTestCase):
@@ -229,6 +229,46 @@ class WebSocketTest(unittest.IsolatedAsyncioTestCase):
                     await asyncio.wait_for(late.wait(), 2)
                 with self.assertRaises(asyncio.TimeoutError):
                     await asyncio.wait_for(socket.recv(), 0.1)
+
+    async def test_reserved_pk_vote_loses_to_abort_and_cannot_be_overwritten(self):
+        entered, cancelled, release, returned = (asyncio.Event() for _ in range(4))
+
+        async def slow(task, session, audit):
+            entered.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                cancelled.set()
+                await release.wait()
+                returned.set()
+                return "我投99号"
+
+        await self.start_player(slow)
+        socket = await self.connect_player()
+        for run_id in ("cancel-pk", "timeout-pk"):
+            for signal in (entered, cancelled, release, returned):
+                signal.clear()
+            await self.send_vote(socket, run_id, "send-" + run_id, pk_task(), timeout_ms=700)
+            try:
+                await asyncio.wait_for(entered.wait(), 2)
+                if run_id == "cancel-pk":
+                    await socket.send(json.dumps(abort_task(run_id)))
+                payload = (await self.read_frame(socket))["payload"]
+                self.assertEqual(payload["runId"], run_id)
+                if run_id == "cancel-pk":
+                    self.assertEqual(payload["state"], "aborted")
+                    self.assertNotIn("content", payload)
+                    self.assertTrue((await self.read_frame(socket))["payload"]["aborted"])
+                else:
+                    self.assertEqual(payload["state"], "final")
+                    self.assertIn(payload["content"], ("我投1号", "我投2号"))
+                await asyncio.wait_for(cancelled.wait(), 2)
+            finally:
+                release.set()
+            await asyncio.wait_for(returned.wait(), 2)
+            await self.send_vote(socket, run_id, "replay-" + run_id, pk_task())
+            with self.assertRaises(asyncio.TimeoutError):
+                await asyncio.wait_for(socket.recv(), 0.2)
 
     async def test_abort_discards_late_vote_on_the_wire(self):
         started = asyncio.Event()

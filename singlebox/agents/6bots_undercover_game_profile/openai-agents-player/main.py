@@ -121,7 +121,8 @@ async def check(config: Settings, player: AgentsPlayer) -> None:
     except InvalidOutput as error:
         rule = str(error)
         known = {"speech_length", "speech_format", "speech_secret", "vote_model_output", "vote_target",
-                 "vote_evidence_ranking", "vote_evidence_refs", "vote_evidence_json", "vote_evidence_turn"}
+                 "vote_evidence_ranking", "vote_evidence_refs", "vote_evidence_json", "vote_evidence_turn",
+                 "vote_evidence_repeat"}
         reason = f", {rule}" if rule in known else ""
         raise CheckFailed(f"{api_name} {action} check failed (InvalidOutput{reason})") from None
     except Exception as error:

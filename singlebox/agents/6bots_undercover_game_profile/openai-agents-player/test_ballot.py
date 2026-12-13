@@ -1,4 +1,6 @@
 import json
+from pathlib import Path
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -6,9 +8,9 @@ from agents import ModelBehaviorError, set_tracing_disabled
 import httpx2
 from openai import AsyncOpenAI
 
-from ballot import public_clues, resolve_ballot
-from player import AgentsPlayer, Runner, parse_task, vote_request
-from test_player import SESSION, VOTE
+from ballot import Clue, public_clues, resolve_ballot
+from player import AgentsPlayer, InvalidOutput, Runner, parse_task, reserve_vote, vote_request
+from test_player import SESSION, VOTE, pk_task
 
 
 HISTORY = [
@@ -19,6 +21,35 @@ HISTORY = [
 
 
 class BallotTest(unittest.TestCase):
+    def test_recheck_the_original_qwen_pairs_without_rewriting_historical_votes(self):
+        archive = Path(__file__).parent / "evidence/model-referee-turns.jsonl"
+        checked = repeats = 0
+        for line in archive.read_text(encoding="utf-8").splitlines():
+            row = json.loads(line)
+            if row["basis"] != "contradiction":
+                continue
+            first, second = row["sources"]
+            clues = {s["ref"]: Clue(s["seat"], s["turn"], s["text"]) for s in (first, second)}
+            draft = json.dumps({"lead": first["ref"], "context": second["ref"]})
+            checked += 1
+            if first["text"] == second["text"]:
+                with self.assertRaisesRegex(ValueError, "vote_evidence_repeat"):
+                    resolve_ballot(draft, (row["target"],), clues)
+                repeats += 1
+            else:
+                self.assertEqual(resolve_ballot(draft, (row["target"],), clues)[0], row["target"])
+        self.assertEqual((checked, repeats), (8, 5))
+
+    def test_reserve_requires_one_complete_current_pk_snapshot(self):
+        text = pk_task()
+        for raw in [pk_task(snapshots=((1,),)), pk_task(snapshots=((1,), (2,))),
+                    pk_task(current=2), pk_task(choices=(1, 1)),
+                    text.replace('"phase": "PK 投票"', '"phase": "投票"'),
+                    text.replace('"stage": "pk"', '"stage": "regular"')]:
+            with self.subTest(raw=raw):
+                self.assertIsNone(reserve_vote(parse_task(raw), SESSION))
+        self.assertIn(reserve_vote(parse_task(text), SESSION).seat, (1, 2))
+
     def test_cross_turn_and_cross_seat_evidence(self):
         clues = public_clues(HISTORY)
         for basis, refs in (("contradiction", ["E1", "E3"]), ("comparison", ["E1", "E2"]), ("card", ["E1"])):
@@ -80,6 +111,41 @@ class BallotTest(unittest.TestCase):
 
 
 class ChatBallotTest(unittest.IsolatedAsyncioTestCase):
+    async def test_repeated_claim_requests_correction_before_voting(self):
+        history = [HISTORY[0], {"round": 2, "speeches": [{"seat": 1, "text": "一直，要插着电！"}]}]
+        task = parse_task(VOTE.replace('{"round": 1}', json.dumps({"round": 2, "history": history})))
+        drafts = [SimpleNamespace(final_output_as=lambda _, s=s: s)
+                  for s in ('{"lead":"E1","context":"E3"}', '{"lead":"E2","context":"E3"}')]
+        events = []
+        async with AsyncOpenAI(api_key="fixture", base_url="http://127.0.0.1:1/v1") as client:
+            with patch.object(Runner, "run", side_effect=drafts) as model:
+                result = await AgentsPlayer(client, "fixture")(task, SESSION, lambda e, **kw: events.append((e, kw)))
+        self.assertIn("两次原话相同", model.await_args.kwargs["input"])
+        self.assertEqual(result, "我投2号")
+        self.assertEqual(events, [("draft_rejected", {"reason": "vote_evidence_repeat", "attempt": 1}),
+                                  ("vote_evidence", {"seat": 2, "basis": "comparison", "refs": ["E2", "E3"]})])
+
+    async def test_forced_vote_and_rejected_pk_drafts_are_not_model_evidence(self):
+        events = []
+
+        def record(event, **fields):
+            events.append((event, fields))
+
+        async with AsyncOpenAI(api_key="fixture", base_url="http://127.0.0.1:1/v1") as client:
+            player = AgentsPlayer(client, "fixture")
+            with patch.object(Runner, "run", return_value=SimpleNamespace(final_output_as=lambda _: "{}")) as model:
+                forced = parse_task(pk_task(choices=(1,), snapshots=((1, 4),)))
+                self.assertEqual(await player(forced, SESSION, record), "我投1号")
+                model.assert_not_called()
+                self.assertEqual(events, [("forced_pk_vote", {"seat": 1})])
+                result = await player(parse_task(pk_task()), SESSION, record)
+                self.assertIn(result, ("我投1号", "我投2号"))
+                self.assertEqual(events[-1][0], "fallback_pk_draw")
+                self.assertEqual(await player(parse_task(pk_task(choices=(2, 1))), SESSION, record), result)
+                with self.assertRaises(InvalidOutput):
+                    await player(parse_task(pk_task(snapshots=((1,),))), SESSION, record)
+        self.assertNotIn("vote_evidence", [name for name, _ in events])
+
     async def test_empty_regular_vote_abstains_without_starting_a_model(self):
         async with AsyncOpenAI(api_key="fixture", base_url="http://127.0.0.1:1/v1") as client:
             player = AgentsPlayer(client, "fixture")
