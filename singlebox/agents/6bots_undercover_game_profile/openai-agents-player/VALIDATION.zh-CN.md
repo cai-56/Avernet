@@ -2,7 +2,7 @@
 
 基线为 oss-camp2026 的 86252c1e9。牌桌是原版 OpenClaw 主持人、四个原版 OpenClaw 玩家、一个使用 OpenAI Agents SDK 的话痨小满，以及一个真人输入席位。主持人仍通过原版裁判脚本处理游戏规则。
 
-[逐桌存档与 PK](#原版六席的存档与-pk-复核) · [自助试接与恢复](#自助试接与恢复) · [未完成的原版桌](#同一版本的原版六席复验) · [取消与迟到](#发送拥塞与隔离复测) · [旧版实验索引](#旧版实验索引)
+[逐桌存档与 PK](#原版六席的存档与-pk-复核) · [同进程两局](#同一进程连续两局) · [断线后重投](#断线后重投) · [自助试接与恢复](#自助试接与恢复) · [未完成的原版桌](#同一版本的原版六席复验) · [取消与迟到](#发送拥塞与隔离复测) · [旧版实验索引](#旧版实验索引)
 
 ## 原版六席的存档与 PK 复核
 
@@ -66,6 +66,42 @@
 - 重算常规轮最高正票。并列者才参加 PK 发言，全体存活席复投。PK 再平不追加 PK。原裁判会将 PK 淘汰者写回常规轮。仅在常规原票逐席可追溯、未改写、无无效票且与入账计数一致时，才将该并列计入 `natural_pk`。
 - 公开数据包含工作流 ID、席号、发言长度、票向及终局附件摘要。后两组有逐字对照的桌另含每个工作流两端的 SHA-256，输入为会话后缀、工作流 ID 和座号到原文的映射组成的 JSON 数组，键排序、紧凑 UTF-8 编码。原始私有文本没有随附，摘要只供比对。离线复算无法独立证明文字来源或重新判定未公开发言是否泄词。自己的桌可按[核对主持收件](README.md#核对主持人实际收到和记下的原文)和[核验终局](README.md#核验自己牌桌的终局)检查原件。
 
+## 同一进程连续两局
+
+另用提交 [`404c6e3a`](https://github.com/cai-56/Avernet/tree/404c6e3a49449087b8381ada04fdab3ff20e9fc0) 固定一次六席部署和两张新会话。使用同一条 `join_table.sh --play` 命令，不在两桌间重启玩家。沿用 Spark-X2.6、原版主持、原裁判和既有真人席应答程序。每局发一次开始，零救场，不设词牌、席位和并列条件。两局结束后恢复原席。两桌都计入，和前面独立部署的三桌分开列出。
+
+| 会话后缀 | 小满身份 | 完成节点 | 全席发言及票面逐字一致 | 小满发言 / 违规 | 小满投给 | 结果 |
+| --- | --- | ---: | ---: | ---: | --- | --- |
+| `13dc6eb6` | 1 号平民 | 15 | 12/12 | 1 / 0 | 3 号 | 3 号卧底首轮出局 |
+| `4c76ea99` | 5 号卧底 | 28 | 22/22 | 2 / 0 | 1 号、2 号 | 第二轮 5 号出局 |
+
+[逐节点记录](evidence/continuous-games.json)共 6 个工作流、43 个完成节点。17 条发言、17 张选票与入账一致。两桌均双端结算并复读终局附件。小满三票均有效且均有重试，分别耗时 11.687、13.515、13.778 秒。两桌都没有触发 PK。赛后另查原席身份和模型设置相同、其余五个进程未变。`verify_archive.py` 输出末行 `continuous`，检查两桌顺序、各工作流的唯一性、两端摘要、票向、出局和胜方。一次部署来自测试端观测，脱敏数据不能独立证明进程连续运行。
+
+## 断线后重投
+
+`04a6c67f` 在上一批实战之后修复断线处理。原实现把未交付的运行记入终态缓存，重连后再次收到同一次投递只确认收到，可能一直没有结果。另有一个窗口，读端已断开、模型刚好返回，写协程会抢在连接清理前交付。
+
+- 终态尚未写出时，服务端明确重投同会话、同 ID、同任务原文才可恢复。只保留摘要和时间等元数据，原时限不延长。旧计算即使晚到也无法投票。
+- 终态已经开始写入时，若连接失败，记录 `delivery_unknown`。客户端无法判断对端是否已收件，因此相同 ID 不重写。应按原 BCS 节点核对。另一个尚未写出的排队结果可独立恢复。
+- 完成、明确取消和等待重投共用进程内最多 1024 条历史。缓存淘汰或进程重启后不保证去重。这些检查无法证明真实 BCS 会自动重投、自动恢复或在限定时间内完成整局。
+
+本地 10 轮独立进程，每轮 8 项测试通过。前四项用内存连接，分别检查首次确认或终态写到一半断开、读端与模型同时就绪、写失败时另一票排队、满缓存中刚取消的任务。后四项经过真实 WebSocket 客户端和本地合成对端，覆盖原时限内重投、先取消、到期后重投、已交付后重投。使用合成模型，不计为真实牌局。已有换席虚拟环境时在仓库根目录复跑一轮。
+
+```bash
+runtime=${STANDALONE_OPENCLAW_ROOT:-"$PWD/.standalone-openclaw"}
+source "$runtime/undercover-openai-agents/.venv/bin/activate" &&
+  cd singlebox/agents/6bots_undercover_game_profile/openai-agents-player &&
+  python3 -B -m unittest \
+    test_player.RunTest.test_disconnect_during_ack_or_final_never_leaves_an_orphan_writer \
+    test_player.RunTest.test_abort_refreshes_the_history_of_an_interrupted_run \
+    test_player.RunTest.test_a_failed_write_cannot_consume_the_next_queued_vote \
+    test_player.RunTest.test_reader_detects_disconnect_before_a_ready_vote_can_write \
+    test_bcn_websocket.WebSocketTest.test_unfinished_vote_can_resume_with_original_deadline \
+    test_bcn_websocket.WebSocketTest.test_abort_before_redelivery_prevents_a_second_model_call \
+    test_bcn_websocket.WebSocketTest.test_redelivery_cannot_renew_a_lost_deadline \
+    test_bcn_websocket.WebSocketTest.test_replayed_run_after_reconnect_does_not_produce_a_vote
+```
+
 ## 自助试接与恢复
 
 在已经注册、六席在线的隔离副本使用 `join_table.sh --first-use`，操作由程序完成。非交互标准输入只提供群 ID，依赖来自本地 wheel 缓存。模型为 Spark-X2.6，使用新建虚拟环境。未由真实新同学试接。
@@ -74,15 +110,19 @@
 | --- | --- | --- |
 | `de148f30` | 2 | 使用了错误的主持人字段，两个操作都在选群时被拒绝，未创建练习会话、未换席。第二次记录列群响应的字段结构定位问题 |
 | `404c6e3a` | 1 | 从引导到首张回执 25.798 秒，到恢复 29.041 秒，到复查相同回执 29.177 秒。BCS 会话到完成 25.318 秒，14 字发言无违规，票面为「我投2号」 |
+| `04a6c67f` | 2 | 首次在恢复和复读后未通过计时校验，保留为失败。复测到复查 28.936 秒，BCS 26.533 秒，[原回执](evidence/first-use-04a6c67f.json) |
+| `a5f3daf8` | 1 | 增加本机系统时间后，单调时钟 26.942 秒，系统时间 27.822 秒，采用较长的 **27.822 秒**。BCS 24.417 秒。[双时钟回执](evidence/first-use-a5f3daf8.json) |
 
-真实 `bcs-cli --json list-groups --all` 的这一组数据使用 `coordinator_bot`。工具同时支持 `driver_bot`，按本机六个身份和角色比对，排除人类参与者。命令执行完毕后，测试端独立核对六个 Bot 在线、原小满身份和模型设置相同、另外五个进程号未变。再次从本机 BCS 和日志读取同一运行，结果与保存的 [自动化回执](evidence/first-use-404c6e3a.json) 相同。复查不再派发节点。端口检查本身只能证明可连接。
+本轮 6 次自动化尝试，3 次通过，3 次未完成验收。计时失败那次的临时目录随隔离实例回收，只能确认 BCS 耗时超出当时的本机区间和容差，无法精确归因。相同代码复测时，外部观测进程记录命令单调耗时 28.978 秒、系统时间差 30.038 秒。两者相差 1.060 秒。新版保留两个时钟各自的检查点，分别验证顺序。两套读数中较长的接入耗时和 BCS 耗时均须在 30 分钟内。
+
+真实 `bcs-cli --json list-groups --all` 的这一组数据使用 `coordinator_bot`。工具同时支持 `driver_bot`，按本机六个身份和角色比对，排除人类参与者。三次通过的练习均为 14 字发言、0 次违规和「我投2号」。命令执行完毕后，测试端独立核对六个 Bot 在线、原小满身份和模型设置相同、另外五个进程号未变。再次从本机 BCS 和日志读取同一运行，结果均与各自保存的回执相同。[首份自动化回执](evidence/first-use-404c6e3a.json)可单独复查。复查不再派发节点。端口检查本身只能证明可连接。
 
 ```bash
 example=singlebox/agents/6bots_undercover_game_profile/openai-agents-player
-python3 -B -S "$example/first_use.py" "$example/evidence/first-use-404c6e3a.json"
+python3 -B -S "$example/first_use.py" "$example/evidence"
 ```
 
-工具在引导开始前启动本机单调时钟，BCS 时间允许会话创建时间截断至整秒带来的 1 秒误差。记录不含群 ID、对局词、正文和配置。自报的操作类型和是否受助无法由日志核实。运行前阅读、首次搭桌和最后反馈不计入这两段时钟。此前的模拟操作者从桌和群准备好到回执为 9 分 3.800 秒，含搭桌和排障共 41 分 15.496 秒。[此前完整过程](https://github.com/cai-56/Avernet/blob/b14ebe38ed25d6fca3a3925a201754d9a3d9dfe3/singlebox/agents/6bots_undercover_game_profile/openai-agents-player/VALIDATION.zh-CN.md#第二位操作者自己搭建六席)
+上面的离线命令只统计附带的三份通过回执，均为自动化，独立首次为 0。六次尝试的完整分母见表。BCS 从建练习会话到节点完成的时间不得超过本机输入就绪到首次回执的较长区间加 1 秒。这 1 秒用于容纳建会话时间截断至整秒，不延长 30 分钟门槛。记录不含群 ID、对局词、正文和配置。自报的操作类型和是否受助无法由日志核实。运行前阅读、首次搭桌和最后反馈不计入这两段时钟。此前的模拟操作者从桌和群准备好到回执为 9 分 3.800 秒，含搭桌和排障共 41 分 15.496 秒。[此前完整过程](https://github.com/cai-56/Avernet/blob/b14ebe38ed25d6fca3a3925a201754d9a3d9dfe3/singlebox/agents/6bots_undercover_game_profile/openai-agents-player/VALIDATION.zh-CN.md#第二位操作者自己搭建六席)
 
 ## 同一版本的原版六席复验
 
