@@ -174,6 +174,15 @@ def validate_output(task: GameTask, draft: str, own_word: str, own_seat: int | N
     return reply
 
 
+def unquote_speech(draft: str) -> str:
+    """Remove a single pair around the entire line. Never pick a sentence from a longer answer."""
+    text = draft.strip()
+    if (len(text) >= 3 and text[0] + text[-1] in ("“”", "「」", "『』", '""')
+            and not any(c in text[1:-1] for c in '“”「」『』"\r\n')):
+        return text[1:-1].strip()
+    return draft
+
+
 def eulogy_quote(task: GameTask, own_seat: int, own_word: str) -> str | None:
     for seat, statement in reversed(task.eulogy_history):
         if seat == own_seat:
@@ -423,6 +432,7 @@ class AgentsPlayer:
         prompt, clues = vote_request(task) if task.kind == "vote" else (task.text, {})
         if task.kind == "speech" and self.spark_chat:
             prompt += f"\n这一句会直接给同桌看。用一个具体场景让别人猜，避开牌词里的每一个字，不超过 {min(18, task.max_chars)} 字。"
+            prompt += "只写正文，不加引号、标签或解释。"
         if task.kind == "vote" and not prompt:
             return "我弃权"
         if task.kind == "eulogy":
@@ -501,6 +511,8 @@ class AgentsPlayer:
                     reply = validate_output(task, f"我投{target}号", own_word, own_seat)
                     audit("vote_evidence", seat=target, basis=basis, refs=refs)
                     return reply
+                if task.kind == "speech":
+                    draft = unquote_speech(draft)
                 reply = validate_output(task, draft, own_word, own_seat)
                 if task.kind == "speech" and attempt == 1:
                     return await self.review_speech(task, reply, longest_request, audit)
@@ -531,5 +543,7 @@ class AgentsPlayer:
                     shape += "两次原话相同，不能当作矛盾。请对照另一席，或按自己的词判断并把 context 设为 null。"
                 if task.kind == "speech":
                     shape = f"换个角度说自己怎么用它。避开牌词里的每一个字，只写一句不超过 {min(18, task.max_chars)} 字的口语。"
+                    if str(error) == "speech_format":
+                        shape += "不要引号、发言标签、换行或第二句话，句末只用一个句号。"
                 prompt += f"\n上一稿未通过规则检查（{error}）。{shape}"
         raise AssertionError("unreachable")

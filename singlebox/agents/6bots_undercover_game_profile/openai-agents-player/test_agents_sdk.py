@@ -303,6 +303,21 @@ class AgentsSDKTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("避开牌词里的每一个字", correction)
         self.assertIn("12 字", correction)
 
+    async def test_speech_unwraps_one_pair_and_still_checks_the_entire_sentence(self):
+        task = parse_task(SPEECH)
+        async with AsyncOpenAI(api_key="fixture", base_url="http://127.0.0.1/v1") as client:
+            player = AgentsPlayer(client, "Spark-X2.6", "chat-completions")
+            for text in ('"停电时会想起它。"', "“停电时会想起它。”", "「停电时会想起它。」", "『停电时会想起它。』"):
+                answer = SimpleNamespace(final_output_as=lambda _: text)
+                with self.subTest(text=text), patch.object(Runner, "run", return_value=answer) as run:
+                    self.assertEqual(await player(task, SESSION, lambda *_args, **_kw: None), "停电时会想起它。")
+                    self.assertEqual(run.await_count, 1)
+            for text in ("“手电筒”", "“停电时。要用它。”", "「停电时」再解释", "「一」「二」", "“换\n行”", "「" + "长"*26 + "」"):
+                answer = SimpleNamespace(final_output_as=lambda _: text)
+                with self.subTest(text=text), patch.object(Runner, "run", return_value=answer):
+                    with self.assertRaises(InvalidOutput):
+                        await player(task, SESSION, lambda *_args, **_kw: None)
+
     async def test_speech_retries_only_a_token_limited_response_with_time_left(self):
         for reason, seconds, second, expected in (
             ("max_output_tokens", 100, "放在抽屉里，停电时会去找。", "放在抽屉里，停电时会去找。"),
