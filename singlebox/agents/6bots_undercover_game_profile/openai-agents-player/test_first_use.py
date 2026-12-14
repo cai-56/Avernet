@@ -1,0 +1,148 @@
+"""The first-use record must distinguish automated and assisted trials from a first self-report."""
+from contextlib import redirect_stdout, redirect_stderr
+from io import StringIO
+import json
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+import first_use
+import practice_join
+
+
+def sample():
+    return {"run": "sm-e740bf35-3fd8-4ec9-8fdb-74c323fad13e", "sdk_finals": 2, "speech_chars": 16,
+            "speech_violations": 0, "vote": "我投1号",
+            "timing": {"session_created_at_ms": 1000, "run_created_at_ms": 2000,
+                       "run_completed_at_ms": 3000, "elapsed_seconds": 2.0, "within_30_minutes": True}}
+
+
+class FirstUseTests(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.runtime = self.root / "runtime"
+        self.single = self.root / "singlebox/singlebox.sh"
+        self.single.parent.mkdir()
+        self.single.touch()
+        profile = self.runtime / "profiles/undercover-player-xiaoman/.bcs/session.json"
+        profile.parent.mkdir(parents=True)
+        profile.write_text('{"bot_uuid":"private-id"}', encoding="utf-8")
+        self.output = StringIO()
+        self.log = StringIO()
+        self.actions = []
+
+    def invoke(self, responses, *, tty=True, reread=None, restart=True, port=True):
+        data = StringIO(responses)
+        data.isatty = lambda: tty
+
+        def command(args, **kwargs):
+            if args[0] == self.single:
+                self.actions.append(args[1])
+                if args[1] == "start" and not restart:
+                    raise subprocess.CalledProcessError(1, args)
+
+        def check(args, **kwargs):
+            self.assertIn("private-group:practice", args)
+            if "--run" in args:
+                self.actions.append("reread")
+                self.assertEqual(args[-1], sample()["run"])
+                return json.dumps(reread or sample()).encode()
+            self.actions.append("submit")
+            return json.dumps(sample()).encode()
+
+        with (patch.object(first_use.sys, "stdin", data), redirect_stdout(self.output), redirect_stderr(self.log),
+              patch.object(practice_join.Path, "cwd", return_value=self.root),
+              patch.object(practice_join, "table_model_settings", return_value={}),
+              patch.object(practice_join, "open_practice_session", return_value="private-group:practice") as create,
+              patch.object(practice_join, "port_open", side_effect=[port] * 6 + [True, False, True]),
+              patch.object(practice_join, "connected_worker"),
+              patch.object(practice_join.subprocess, "run", side_effect=command),
+              patch.object(practice_join.subprocess, "check_output", side_effect=check)):
+            first_use.guided(practice_join.practice, self.runtime, "bcs-cli")
+            self.assertEqual(create.call_args.args[1], "private-group")
+
+    def saved(self):
+        files = list(self.runtime.rglob("first-use-*.json"))
+        self.assertEqual(len(files), 1)
+        raw = files[0].read_text(encoding="utf-8")
+        self.assertNotIn("private", raw)
+        self.assertNotIn(str(self.root), raw)
+        return json.loads(raw)
+
+    def test_piped_run_is_automated_and_rechecks_existing_run_after_restoring(self):
+        self.invoke("private-group:old\n", tty=False)
+        record = self.saved()
+        self.assertEqual(self.actions, ["stop", "submit", "start", "reread"])
+        self.assertEqual(json.loads(self.output.getvalue()), record)
+        self.assertEqual(record["operator"], "automation")
+        self.assertEqual(record["help"], "automated")
+        self.assertTrue(record["complete"] and record["within_30_minutes"])
+        self.assertEqual(list(record["elapsed_ms"]), ["input_ready", "first_receipt", "restored", "verified"])
+
+    def test_first_reader_with_help_and_slow_setup_is_not_an_independent_pass(self):
+        times = [0, 10**9, 1799 * 10**9, 1800 * 10**9, 1800 * 10**9 + 1]
+        with patch.object(first_use.time, "monotonic_ns", side_effect=times):
+            self.invoke("1\nprivate-group\n2\n")
+        record = self.saved()
+        self.assertEqual((record["operator"], record["help"]), ("first_self_report", "assisted"))
+        self.assertTrue(record["receipt"]["timing"]["within_30_minutes"])
+        self.assertFalse(record["within_30_minutes"])
+
+    def test_incomplete_feedback_cannot_be_reported_as_independent(self):
+        with self.assertRaisesRegex(ValueError, "Input ended"):
+            self.invoke("2\nprivate-group\n")
+        record = self.saved()
+        self.assertEqual(record["operator"], "repeat")
+        self.assertFalse(record["complete"])
+        self.assertEqual(record["incomplete_at"], "feedback")
+        self.assertNotIn("within_30_minutes", record)
+        self.assertEqual(self.output.getvalue(), "")
+
+    def test_original_seat_failure_preserves_receipt_but_no_success_or_reread(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.invoke("private-group\n", tty=False, restart=False)
+        record = self.saved()
+        self.assertEqual(record["receipt"], sample())
+        self.assertEqual(record["incomplete_at"], "restore")
+        self.assertEqual(self.actions, ["stop", "submit", "start"])
+        self.assertEqual(self.output.getvalue(), "")
+
+    def test_reread_must_match(self):
+        with self.assertRaisesRegex(ValueError, "reread"):
+            self.invoke("private-group\n", tty=False, reread=dict(sample(), vote="我弃权"))
+        self.assertEqual(self.saved()["incomplete_at"], "reread")
+        self.assertEqual(self.output.getvalue(), "")
+
+    def test_invalid_input_stays_local_and_each_attempt_is_preserved(self):
+        for value in ("https://example.invalid", ":empty", "private-group:old:more"):
+            with self.assertRaises(ValueError):
+                self.invoke(value + "\n", tty=False)
+        paths = list(self.runtime.rglob("first-use-*.json"))
+        self.assertEqual(len(paths), 3)
+        for path in paths:
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["incomplete_at"], "instructions")
+        self.assertEqual(self.actions, [])
+
+    def test_first_reader_with_no_help_at_the_exact_deadline(self):
+        with patch.object(first_use.time, "monotonic_ns", side_effect=[0, 1, 2, 3, 1800 * 10**9]):
+            self.invoke("1\nprivate-group\n1\n")
+        record = self.saved()
+        self.assertEqual((record["operator"], record["help"]), ("first_self_report", "none"))
+        self.assertTrue(record["within_30_minutes"])
+
+    def test_missing_initial_port_does_not_swap_seats(self):
+        with self.assertRaises(RuntimeError):
+            self.invoke("private-group\n", tty=False, port=False)
+        self.assertFalse(self.saved()["complete"])
+        self.assertEqual(self.actions, [])
+
+    def test_exports_only_the_expected_game_fields(self):
+        self.assertEqual(first_use.safe_receipt(dict(sample(), secret="private")), sample())
+        for key, value in (("run", "private"), ("vote", "private"), ("speech_chars", 26),
+                           ("speech_violations", False), ("timing", dict(sample()["timing"], elapsed_seconds=1))):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                first_use.safe_receipt(dict(sample(), **{key: value}))

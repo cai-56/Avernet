@@ -192,7 +192,7 @@ def open_practice_session(cli, group, env):
     return session
 
 
-def practice(session, runtime, cli, *, table_model=False, group=None):
+def practice(session, runtime, cli, *, table_model=False, group=None, trial=None):
     singlebox = Path.cwd() / "singlebox/singlebox.sh"
     profile = runtime / "profiles/undercover-player-xiaoman/.bcs/session.json"
     if not singlebox.is_file() or not profile.is_file():
@@ -215,8 +215,12 @@ def practice(session, runtime, cli, *, table_model=False, group=None):
     mixed = runtime / "undercover-openai-agents"
     mixed.mkdir(parents=True, exist_ok=True)
     with practice_lock(mixed):
+        if trial:
+            trial.check_table(HERE.parent / "bots.json", port_open)
         if group is not None:
             session = open_practice_session(cli, group, manager_env)
+        if trial:
+            trial.phase = "install"
         prepare(mixed, xiaoman_only=True)
         seat = mixed / "xiaoman-only"
         port = json.loads((seat / "bots.json").read_text(encoding="utf-8"))["port_start"]
@@ -226,6 +230,8 @@ def practice(session, runtime, cli, *, table_model=False, group=None):
         subprocess.run([python, "-m", "pip", "install", "-r", HERE / "requirements.txt", "-c", HERE / "constraints.txt"],
                        check=True, stdout=sys.stderr)
         worker = [python, "-u", HERE / "main.py", "--session-file", profile]
+        if trial:
+            trial.phase = "preflight"
         subprocess.run([*worker, "--check-model"], check=True, stdout=sys.stderr, env=worker_env)
 
         def switch(action):
@@ -240,6 +246,8 @@ def practice(session, runtime, cli, *, table_model=False, group=None):
         log = mixed / "xiaoman.log"
         print(f"Using the single-seat profile {seat}. SDK log: {log}", file=sys.stderr, flush=True)
         result = None
+        if trial:
+            trial.phase = "handoff"
         try:
             with temporary_seat(switch, port), connected_worker(worker, bot_id, log, env=worker_env) as child:
                 if session is None:
@@ -247,11 +255,20 @@ def practice(session, runtime, cli, *, table_model=False, group=None):
                           file=sys.stderr, flush=True)
                     code = child.wait()
                     raise RuntimeError(f"SDK stopped during play (exit {code}). See {log}")
-                result = subprocess.check_output([sys.executable, HERE / "evidence/check_join.py", "--session", session,
-                                                  "--runtime", runtime, "--cli", cli, "--worker-log", log,
-                                                  "--time-from-session"], env=env, timeout=480)
+                check = [sys.executable, HERE / "evidence/check_join.py", "--session", session,
+                         "--runtime", runtime, "--cli", cli, "--worker-log", log, "--time-from-session"]
+                if trial:
+                    trial.phase = "exercise"
+                result = subprocess.check_output(check, env=env, timeout=480)
+                if trial:
+                    trial.received(json.loads(result))
+            if trial:
+                trial.restored()
+                repeat = subprocess.check_output([*check, "--run", trial.run], env=env, timeout=130)
+                trial.compare(json.loads(repeat))
+                return
         except (Exception, KeyboardInterrupt):
-            if result is not None:
+            if result is not None and not trial:
                 # stdout signifies a full handoff. Keep the BCS receipt available if cleanup fails.
                 print("BCS completed the exercise. Check the original seat before starting another run.",
                       file=sys.stderr)
@@ -266,6 +283,7 @@ def main():
     mode.add_argument("--group", help="Create a practice session in this group with a silent referee opening")
     mode.add_argument("--session", help="Full ID of a new practice session in your game group")
     mode.add_argument("--play", action="store_true", help="Keep Xiaoman at the table for real games until Ctrl-C")
+    mode.add_argument("--first-use", action="store_true", help="Time a guided exercise and recheck it after restoration")
     parser.add_argument("--table-model", action="store_true", help="Use the model and provider of the original Xiaoman profile")
     parser.add_argument("--runtime", type=Path, default=os.getenv("STANDALONE_OPENCLAW_ROOT", ".standalone-openclaw"))
     parser.add_argument("--cli", default=shutil.which("bcs-cli") or "./apps/bcs/target/debug/bcs-cli")
@@ -280,7 +298,11 @@ def main():
     signal.signal(signal.SIGTERM, interrupted)
     signal.signal(signal.SIGHUP, interrupted)
     try:
-        practice(args.session, args.runtime.resolve(), args.cli, table_model=args.table_model, group=args.group)
+        if args.first_use:
+            from first_use import guided
+            guided(practice, args.runtime.resolve(), args.cli)
+        else:
+            practice(args.session, args.runtime.resolve(), args.cli, table_model=args.table_model, group=args.group)
     except KeyboardInterrupt:
         raise SystemExit(130) from None
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
