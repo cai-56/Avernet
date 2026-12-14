@@ -139,6 +139,13 @@ def local_attempt(directory):
 def guided(practice, runtime, cli):
     directory = runtime / "undercover-openai-agents"
     directory.mkdir(parents=True, exist_ok=True)
+    # The seat lock ends before feedback. Serialize the whole questionnaire, too.
+    from practice_join import practice_lock
+    with practice_lock(directory, ".first-use.lock"):
+        _guided(practice, runtime, cli, directory)
+
+
+def _guided(practice, runtime, cli, directory):
     path = directory / f"first-use-{uuid4().hex}.json"
     trial = Trial()
     report = trial.report
@@ -169,18 +176,22 @@ def guided(practice, runtime, cli):
                                  {"1": "none", "2": "assisted", "3": "unknown"})
         else:
             report["help"] = "automated"
-        report["complete"] = True
-        report["within_30_minutes"] = (report["elapsed_ms"]["verified"] <= 1_800_000
-                                        and report["receipt"]["timing"]["within_30_minutes"])
+        on_time = (report["elapsed_ms"]["verified"] <= 1_800_000
+                   and report["receipt"]["timing"]["within_30_minutes"])
+        completed = dict(report, complete=True, within_30_minutes=on_time)
+        review(completed)
+        report.update(completed)
     finally:
         if not report["complete"]:
             report["incomplete_at"] = trial.phase
             trial.mark("stopped")
             if trial.phase in {"handoff", "exercise", "restore"}:
                 notice("换席过程中断。请确认原版小满已恢复，再进行下一次操作。")
-        with path.open("x", encoding="utf-8") as output:
+        pending = path.with_suffix(".tmp")
+        with pending.open("x", encoding="utf-8") as output:
             json.dump(report, output, ensure_ascii=False, indent=2)
             output.write("\n")
+        pending.replace(path)
         notice(f"本机记录已保存到 {path}。如需反馈，只分享该 JSON，请勿发送终端日志。")
     notice(f"复查一致。计时至复查完成共 {report['elapsed_ms']['verified'] / 1000:.3f} 秒。")
     print(json.dumps(report, ensure_ascii=False))
@@ -238,10 +249,15 @@ def review(record):
 def summary(directory):
     """Review all retained attempts on one workstation. No user identity is inferred."""
     counts = dict(attempts=0, unfinished=0, automated=0, unassisted_first=0, abstentions=0)
-    seen = set()
+    seen, attempts = set(), set()
     for path in sorted(directory.glob("first-use-*.json")):
         row = json.loads(path.read_text(encoding="utf-8"))
         review(row)
+        if "local_attempt" in row:
+            number = row["local_attempt"]
+            if type(number) is not int or number < 1 or number in attempts:
+                raise ValueError("Invalid or repeated manual attempt number")
+            attempts.add(number)
         counts["attempts"] += 1
         counts["automated"] += row.get("operator") == "automation"
         if "receipt" in row:
@@ -254,7 +270,7 @@ def summary(directory):
             continue
         counts["abstentions"] += row["receipt"]["vote"] == "我弃权"
         counts["unassisted_first"] += (row["operator"] == "first_self_report" and row["help"] == "none"
-                                       and row["within_30_minutes"])
+                                       and row["within_30_minutes"] and row["receipt"]["vote"] != "我弃权")
     if not counts["attempts"] or counts["unassisted_first"] > 1:
         raise ValueError("Expected records from a single runtime directory")
     return counts

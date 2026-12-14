@@ -120,6 +120,8 @@ def player_deliveries(log, session, seat, *, speech_run=None, only_run=None):
 def vote_source(action, game, choices, target, pk):
     """Return only attribution and public reference numbers, never model text or cards."""
     if not action:
+        if any(c.seat in choices for c in public_clues(game.get("history")).values()):
+            raise ValueError("Missing SDK decision for a ballot with eligible public evidence")
         return {"decision": "unattributed"}
     kind = action["event"]
     if (type(action.get("seat")) is not type(target) or action.get("seat") != target
@@ -162,7 +164,7 @@ def verified_delivery(state, bot, cli, run_id, name, delivery, attempt):
     run = graph["run"]
     game = run["input"]
     node = cli(*query, "--node", name)["node"]
-    if (not isinstance(game, dict)
+    if (not isinstance(game, dict) or type(node.get("attempt")) is not int
             or (run["run_id"], run["session_id"], run["created_by"], run["status"], game.get("game")) !=
             (run_id, state["session_id"], state["referee_uuid"], "completed", "谁是卧底")
             or (node["run_id"], node["node_id"], node["assignee_bot_id"], node["status"],

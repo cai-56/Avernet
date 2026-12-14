@@ -19,11 +19,11 @@ HERE = Path(__file__).resolve().parent
 
 
 @contextmanager
-def practice_lock(directory):
+def practice_lock(directory, name=".practice.lock"):
     import fcntl
 
     # Keep the inode: another process can already be waiting on this path.
-    with (directory / ".practice.lock").open("a") as lock:
+    with (directory / name).open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:

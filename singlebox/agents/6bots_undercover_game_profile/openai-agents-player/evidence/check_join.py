@@ -35,14 +35,16 @@ def receipt(session, run_id, bot, graph, nodes, log):
         delivery = node.get("delivery_request_id")
         if not isinstance(delivery, str) or not delivery:
             raise ValueError(f"Missing BCN delivery receipt for {name}")
-        expected.add((name, delivery))
+        if type(node.get("attempt")) is not int:
+            raise ValueError(f"Missing BCS delivery attempt for {name}")
+        expected.add((name, delivery, node["attempt"]))
 
     # Use the same ordering, run and source checks as a completed game.
-    actions = {(name, key): action for _, name, key, _, action
+    actions = {(name, key, attempt): action for _, name, key, attempt, action
                in player_deliveries(log, session, 4, only_run=run_id)}
     if set(actions) != expected:
         raise ValueError("The SDK log does not match both BCS delivery attempts")
-    speech_action, decision = (actions[node["node_id"], node["delivery_request_id"]] for node in nodes)
+    speech_action, decision = (actions[n["node_id"], n["delivery_request_id"], n["attempt"]] for n in nodes)
     if speech_action or not decision:
         raise ValueError("Expected exactly one SDK decision on the vote node")
 

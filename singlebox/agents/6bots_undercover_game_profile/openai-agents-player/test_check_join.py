@@ -14,7 +14,7 @@ from evidence.check_join import INPUT, main, onboarding_timing, receipt
 def exercise_records(sid, rid, bot):
     graph = {"definition": {"name": "Python 小满 BCN 产物联调"}, "run": {"run_id": rid, "session_id": sid, "status": "completed", "input": INPUT}}
     nodes = [{"node_id": name, "run_id": rid, "status": "completed", "delivery_request_id": f"smnode-{rid}-{name}-0",
-              "assignee_bot_id": bot,
+              "assignee_bot_id": bot, "attempt": 0,
               "artifact_text": text} for name, text in (("speak_4", "断电时放在身边。"), ("vote_4", "我投2号"))]
     events = [{"event": event, "session_id": sid, "node": node["node_id"],
                "run_id": node["delivery_request_id"]} for node in nodes for event in ("accepted", "final")]
@@ -34,6 +34,11 @@ class HandoffReceiptTest(unittest.TestCase):
                 return receipt(*args, graph, nodes, log)
 
             self.assertEqual(check(events)["vote"], "我投2号")
+            for bad_attempt in (1, False, None):
+                nodes[1]["attempt"] = bad_attempt
+                with self.assertRaises(ValueError):
+                    check(events)
+            nodes[1]["attempt"] = 0
             for wrong in (dict(events[-2], seat=1, refs=["E1"]), dict(events[-2], refs=["E1"]),
                           dict(events[-1], event="fallback_abstain"), dict(events[-2], seat=True)):
                 with self.assertRaises(ValueError):

@@ -196,6 +196,13 @@ class PlayerReceiptTest(unittest.TestCase):
         self.log.write_text("unrelated message\n" + "\n".join(map(json.dumps, self.events)), encoding="utf-8")
         return player_receipt(self.state, self.seat, self.log, self.cli, self.judge, counted_votes=counted_votes)
 
+    def test_missing_decision_fails_only_when_an_eligible_quote_was_available(self):
+        self.events = [e for e in self.events if e["event"] != "vote_evidence"]
+        with self.assertRaises(ValueError):
+            self.check()
+        list(self.runs.values())[1]["input"]["history"][0]["speeches"][0]["seat"] = 1
+        self.assertEqual(self.check()["turns"][1]["decision"], "unattributed")
+
     def test_unfinished_table_can_locate_a_changed_speech_without_publishing_it(self):
         run = next(iter(self.runs))
         profile = self.log.parent / "undercover-referee"

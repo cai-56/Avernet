@@ -142,6 +142,33 @@ class FirstUseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             first_use.summary(log)
 
+    def test_cannot_open_another_first_attempt_while_waiting_for_feedback(self):
+        original = first_use.ask
+
+        def answer(prompt, choices=None):
+            if "指导" in prompt:
+                with self.assertRaisesRegex(RuntimeError, "Another practice"):
+                    first_use.guided(lambda *a, **kw: self.fail("Second attempt ran"), self.runtime, "bcs-cli")
+            return original(prompt, choices)
+
+        with patch.object(first_use, "ask", side_effect=answer):
+            self.invoke("1\nprivate-group\n1\n")
+        self.assertEqual(self.saved()["local_attempt"], 1)
+
+    def test_live_and_offline_clocks_must_agree_before_success(self):
+        slow = sample()
+        slow["timing"].update(run_completed_at_ms=13000, elapsed_seconds=12)
+        with patch(f"{__name__}.sample", return_value=slow), self.assertRaisesRegex(ValueError, "BCS timing"):
+            self.invoke("private-group\n", tty=False)
+        self.assertEqual(self.output.getvalue(), "")
+        self.assertEqual(first_use.review(self.saved()), "未完成")
+
+    def test_abstention_is_reported_but_not_counted_as_a_successful_first_ballot(self):
+        with patch(f"{__name__}.sample", return_value=dict(sample(), vote="我弃权")):
+            self.invoke("1\nprivate-group\n1\n")
+        counts = first_use.summary(self.runtime / "undercover-openai-agents")
+        self.assertEqual((counts["abstentions"], counts["unassisted_first"]), (1, 0))
+
     def test_impossible_clock_or_missing_post_restore_check_cannot_pass(self):
         self.invoke("1\nprivate-group\n1\n")
         report = self.saved()
