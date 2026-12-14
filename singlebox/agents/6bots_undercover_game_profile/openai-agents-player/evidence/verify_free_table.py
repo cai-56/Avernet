@@ -476,20 +476,92 @@ def verify_player_games(data, parse_vote):
     return totals
 
 
+def verify_spark(data, parse_vote):
+    """Keep preflight failures, real game attempts and a separate guided exercise distinct."""
+    games = data["sessions"]
+    attempts = data["attempts"]
+    rooms = [(a["release"], a["session_suffix"]) for a in attempts if a["stage"] == "game"]
+    failed = [a for a in attempts if a["stage"] == "preflight"]
+    protocol = data["protocol"]
+    if (protocol["deployments"] != len(attempts) or protocol["referee_adapter"] != "stock"
+            or not protocol["simulated_human"] or not protocol["authentication_only_forwarder"]
+            or rooms != [(g["release"], g["session_suffix"]) for g in games]
+            or len(attempts) != len(rooms) + len(failed)
+            or any("session_suffix" in a or a["error"] != "speech_format" or a["rejected_drafts"] != 2 for a in failed)):
+        raise ValueError("A game attempt and a preflight were mixed up")
+    completed, totals = verify_stock(data, parse_vote)
+    for room in games:
+        verify_public_speeches(room)
+        restored = room["restoration"]
+        if (room["starts"] != len(room["human_start_at_ms"]) or room["starts"] > 1 or room["recovery"]
+                or any(t < room["session_created_at_ms"] for t in room["human_start_at_ms"])
+                or not restored["same_model_config"] or not restored["same_identity"]
+                or not restored["identity_active"] or restored["same_other_processes"] != 5):
+            raise ValueError("Unverified start or restoration")
+        if not room["fully_closed"]:
+            continue
+        speeches = room["sdk_speech_deliveries"]
+        votes = room["vote_evidence"]
+        actions = room["actions"]
+        if (room["starts"] != 1 or not room["all_six_role_and_word_lines_verified"]
+                or not room["host_revealed_winner_both_words_and_all_six_names_after_final_graph"]
+                or len(speeches) != actions["speeches"]
+                or any(not s["recorded"] or not s["sdk_final_matches_bcs_delivery"] for s in speeches)
+                or sum(bool(s["recorded_violation"]) for s in speeches) != actions["speech_violations"]
+                or any(v["refs"] != [s["ref"] for s in v["sources"]] for v in votes)):
+            raise ValueError("Speech or ballot evidence differs from the recorded turns")
+        if room["live_player_verified"] == ("verification_rejection" in room):
+            raise ValueError("Inconsistent strict player verification")
+        if room["live_player_verified"] and not (
+                all(s["same_raw"] for s in speeches) and all(v["same_verbatim"] for v in votes)):
+            raise ValueError("A counted ballot cannot prove verbatim delivery")
+        if "counted_player_receipt" in room:
+            receipt = dict(room["counted_player_receipt"])
+            player = receipt.pop("player")
+            turns = player["turns"]
+            if (receipt != room["result_receipt"] or player["vote_check"] != "same_referee_decision"
+                    or player["seat"] != room["seat"]
+                    or any(player[k] != actions[k] for k in ("speeches", "speech_violations", "valid_votes", "abstentions"))
+                    or [(t["run"], t["node"], t["chars"]) for t in turns if "ballot" not in t]
+                    != [(s["run"], s["node"], s["sdk_chars"]) for s in speeches]
+                    or [(t["run"], t["ballot"], t["same_verbatim"], t.get("refs")) for t in turns if "ballot" in t]
+                    != [(v["run"], v["artifact"], v["same_verbatim"], v.get("refs")) for v in votes]):
+                raise ValueError("Reparsed votes differ from their game or original SDK attempts")
+    exercise = data["guided_exercise"]
+    record = exercise["saved_record"]
+    check = runpy.run_path(str(HERE.parent / "first_use.py"))["review"]
+    check(record)
+    if (record["operator"] != "automation" or not record["complete"]
+            or record["receipt"] != exercise["receipt"] or not exercise["both_receipts_equal"]
+            or not exercise["same_identity"] or not exercise["original_seat_restored"]
+            or exercise["same_other_processes"] != 5 or exercise["session_suffix"] in {g["session_suffix"] for g in games}
+            or not (0 < record["elapsed_ms"]["verified"] / 1000 <= exercise["wall_seconds"]
+                    <= exercise["through_reread_seconds"])):
+        raise ValueError("Unexpected guided exercise record")
+    return len(failed), completed, totals, record["elapsed_ms"]["verified"] / 1000
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--stock-referee", action="store_true", help="replay the recorded stock-referee settings separately")
     mode.add_argument("--model-referee", action="store_true", help="replay the local Qwen3 mixed tables")
-    mode.add_argument("--player-games", action="store_true", help="check the three Dec 13 model-referee receipts")
+    mode.add_argument("--player-games", action="store_true", help="check the stock Spark and optional local tables")
     args = parser.parse_args()
     parse_vote = runpy.run_path(str(REFEREE))["parse_vote"]
     if args.player_games:
+        spark = json.loads((HERE / "spark-dec14.json").read_text(encoding="utf-8"))
+        failed, completed, counts, elapsed = verify_spark(spark, parse_vote)
+        print(f"Spark X2.6 stock referee: {len(spark['attempts'])} deployments, {failed} blocked before handoff, "
+              f"{len(completed)}/{len(spark['sessions'])} games finished. Completed rooms: nodes={counts['completed_nodes']}, "
+              f"valid votes={counts['valid_votes']}, abstentions={counts['abstentions']}, speeches={counts['speeches']}, "
+              f"recorded violations={counts['speech_violations']}, interventions={counts['recovery_messages']}.")
+        print(f"Separate automated first-use exercise: {elapsed:.3f}s through restoration and reread.")
         data = json.loads((HERE / "player-games.json").read_text(encoding="utf-8"))
         stats = verify_player_games(data, parse_vote)
         direct = json.loads((HERE / "direct-dec13.json").read_text(encoding="utf-8"))
         stopped, elapsed = verify_direct_check(direct, data["worker_sha256"])
-        print(f"Direct referee: 0/1 games completed. No workflow after {stopped}s, no SDK task.")
+        print(f"Qwen3.5 stock referee: 0/1 games completed. No workflow after {stopped}s, no SDK task.")
         print(f"Separate practice: 2 verified SDK deliveries in {elapsed:.3f}s on BCS. Seat restored.")
         print(f"Optional model-referee: {stats['games']} games, {stats['workflows']} workflows, "
               f"{stats['nodes']} completed nodes. SDK: {stats['valid_votes']} valid cited ballots, "

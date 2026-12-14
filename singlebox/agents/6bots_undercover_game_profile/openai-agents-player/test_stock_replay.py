@@ -6,7 +6,7 @@ import runpy
 import unittest
 
 from evidence.verify_free_table import (
-    REFEREE, verify_direct_check, verify_first_use, verify_owner_use, verify_player_games, verify_stock,
+    REFEREE, verify_direct_check, verify_first_use, verify_owner_use, verify_player_games, verify_spark, verify_stock,
 )
 
 
@@ -16,6 +16,29 @@ class StockReplayTest(unittest.TestCase):
         path = Path(__file__).parent / "evidence/grounded-games.json"
         cls.sample = json.loads(path.read_text(encoding="utf-8"))
         cls.parse_vote = staticmethod(runpy.run_path(str(REFEREE))["parse_vote"])
+
+    def test_new_stock_tables_keep_blocked_starts_and_the_automation_label(self):
+        data = json.loads((Path(__file__).parent / "evidence/spark-dec14.json").read_text(encoding="utf-8"))
+        failed, completed, counts, elapsed = verify_spark(data, self.parse_vote)
+        self.assertEqual((failed, elapsed), (2, 40.153))
+        self.assertEqual(completed, ["2c052110", "d10e3ad4", "aa5b9ee8"])
+        self.assertEqual((counts["completed_nodes"], counts["valid_votes"]), (58, 4))
+        exercise = data["guided_exercise"]
+        second = data["sessions"][1]
+        last = data["sessions"][-1]
+        for obj, key, value in ((data, "attempts", data["attempts"][:2] + data["attempts"][3:]),
+                                (exercise, "session_suffix", second["session_suffix"]),
+                                (exercise["saved_record"], "operator", "first_self_report"),
+                                (second, "live_player_verified", True),
+                                (second["vote_evidence"][0], "referee_display", "我弃权"),
+                                (second["restoration"], "same_identity", False),
+                                (last["counted_player_receipt"]["player"]["turns"][-1], "refs", ["E99"]),
+                                (last, "all_six_role_and_word_lines_verified", False),
+                                (second, "recovery", 1)):
+            previous, obj[key] = obj[key], value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                verify_spark(data, self.parse_vote)
+            obj[key] = previous
 
     def test_successful_practice_cannot_replace_a_failed_default_game(self):
         folder = Path(__file__).parent / "evidence"
