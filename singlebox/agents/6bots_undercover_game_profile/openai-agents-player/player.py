@@ -160,9 +160,16 @@ def validate_output(task: GameTask, draft: str, own_word: str, own_seat: int | N
             raise InvalidOutput("vote_target")
         return f"我投{vote[1]}号"
 
+    # A host can render a bold line as plain text while copying it into speeches-set.
+    # Normalize only a single whole-line wrapper before either draft is delivered.
+    if task.kind == "speech" and "**" in reply:
+        bold = re.fullmatch(r"\*\*([^*\r\n]+)\*\*", reply)
+        if not bold:
+            raise InvalidOutput("speech_format")
+        reply = bold[1].strip()
     if not reply or len(reply) > task.max_chars:
         raise InvalidOutput("speech_length")
-    if re.search(r"[\r\n]|^[「『\"“#]|^(?:发言|遗言)[：:]", reply):
+    if len(reply.splitlines()) != 1 or re.search(r"^[「『\"“#]|^(?:发言|遗言)[：:]", reply):
         raise InvalidOutput("speech_format")
     # A quoted public line may contain its own final punctuation.
     sentence = EULOGY_EXCERPT.sub("引文", reply) if task.kind == "eulogy" else reply

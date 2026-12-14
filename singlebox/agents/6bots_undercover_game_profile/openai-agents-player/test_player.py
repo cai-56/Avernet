@@ -78,6 +78,20 @@ class RulesTest(unittest.TestCase):
             with self.subTest(output=output), self.assertRaises(InvalidOutput):
                 validate_output(task, output, task.word)
 
+    def test_whole_line_bold_is_plain_text_before_bcs_delivery(self):
+        task = parse_task(SPEECH)
+        line = "平时总在抽屉里安静地等待着使用"
+        self.assertEqual((len(f"**{line}**"), len(line)), (19, 15))
+        self.assertEqual(validate_output(task, f"**{line}**", task.word), line)
+        self.assertEqual(validate_output(task, "** " + "短" * 25 + " **", task.word), "短" * 25)
+        # Removing the markers never waives length, word or single-line checks.
+        for text in ("**手电筒**", "**" + "长" * 26 + "**", "**前一句。后一句**", "**", "****",
+                     "**说明**正文", "**前半**和**后半**", "**正文", "**前\n后**", "**前\u2028后**", "**发言：正文**"):
+            with self.subTest(text=text), self.assertRaises(InvalidOutput):
+                validate_output(task, text, task.word)
+        with self.assertRaises(InvalidOutput):
+            validate_output(parse_task(VOTE), "**我投2号**", task.word)
+
     def test_vote_only_returns_canonical_legal_choices(self):
         task = parse_task(VOTE)
         self.assertEqual(validate_output(task, "我投 2 号", task.word), "我投2号")
