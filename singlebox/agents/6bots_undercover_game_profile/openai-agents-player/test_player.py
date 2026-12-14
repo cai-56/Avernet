@@ -145,6 +145,39 @@ class ProfileTest(unittest.TestCase):
 
 
 class RunTest(unittest.IsolatedAsyncioTestCase):
+    async def test_reader_detects_disconnect_before_a_ready_vote_can_write(self):
+        class LostPeer(Socket):
+            closed = False
+
+            async def recv(self):
+                item = await self.incoming.get()
+                if item is None:
+                    self.closed = True
+                    raise ConnectionError
+                return item
+
+            async def send(self, message):
+                await super().send(message)
+                if self.closed:
+                    raise ConnectionError
+
+        socket = LostPeer()
+        history = OrderedDict()
+
+        async def decide(task, session, audit):
+            socket.incoming.put_nowait(None)
+            return "我投2号"
+
+        await socket.incoming.put(json.dumps(send_task("same", VOTE)))
+        first = BotConnection(socket, BOT, decide, history)
+        with patch.object(first, "handshake"), self.assertRaises(ConnectionError):
+            await asyncio.wait_for(first.serve("fixture"), 2)
+        self.assertEqual(terminals(socket), [])
+        peer = BotConnection(Socket(), BOT, decide, history)
+        await peer.handle(send_task("same", VOTE))
+        await peer.pending["same"].job
+        self.assertEqual([v["content"] for v in terminals(peer.socket)], ["我投2号"])
+
     async def test_a_failed_write_cannot_consume_the_next_queued_vote(self):
         class FailedSocket(Socket):
             async def send(self, message):

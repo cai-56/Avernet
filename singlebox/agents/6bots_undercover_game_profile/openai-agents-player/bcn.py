@@ -107,20 +107,20 @@ class BotConnection:
         self.history = history
         self.writers: set[asyncio.Task] = set()
         self.sending = asyncio.Lock()
-        self.write_failed = asyncio.Event()
+        self.connection_lost = asyncio.Event()
 
     async def send(self, frame: dict) -> None:
         async with self.sending:
             await self._send_locked(frame)
 
     async def _send_locked(self, frame: dict) -> None:
-        if self.write_failed.is_set():
+        if self.connection_lost.is_set():
             raise ConnectionError("BCN connection lost")
         try:
             await self.socket.send(json.dumps(frame, ensure_ascii=False))
         except Exception:
             # A failed writer may release the lock before recv notices the loss.
-            self.write_failed.set()
+            self.connection_lost.set()
             raise
 
     async def handshake(self, token: str) -> None:
@@ -355,7 +355,7 @@ class BotConnection:
             # The model can finish on time but wait behind another frame. Keep the run
             # abortable until we can check its deadline and start writing without yielding.
             async with self.sending:
-                if self.write_failed.is_set():
+                if self.connection_lost.is_set():
                     self.claim(run, "disconnected")
                     return
                 if time.monotonic() >= deadline or (unanswered and backup is None):
@@ -387,20 +387,24 @@ class BotConnection:
             audit("run_delivery_failed", error_type=type(error).__name__)
 
     async def receive(self) -> None:
-        while not self.write_failed.is_set():
-            message = await self.socket.recv()
-            try:
-                frame = json.loads(message)
-            except (ValueError, UnicodeError):
-                audit("invalid_json_frame")
-                continue
-            await self.handle(frame)
+        try:
+            while not self.connection_lost.is_set():
+                message = await self.socket.recv()
+                try:
+                    frame = json.loads(message)
+                except (ValueError, UnicodeError):
+                    audit("invalid_json_frame")
+                    continue
+                await self.handle(frame)
+        finally:
+            # A ready model can enter the send lock before serve() wakes up.
+            self.connection_lost.set()
 
     async def serve(self, token: str) -> None:
         await self.handshake(token)
         receiver = asyncio.create_task(self.receive())
         heartbeat = asyncio.create_task(self.heartbeat())
-        failed = asyncio.create_task(self.write_failed.wait())
+        failed = asyncio.create_task(self.connection_lost.wait())
         try:
             done, _ = await asyncio.wait((receiver, heartbeat, failed), return_when=asyncio.FIRST_COMPLETED)
             for job in done:
