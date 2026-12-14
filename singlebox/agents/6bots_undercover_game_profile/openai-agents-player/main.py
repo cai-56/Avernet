@@ -163,7 +163,9 @@ async def run(config: Settings) -> None:
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    logging.getLogger("httpx").setLevel(logging.WARNING)
+    # The request URL can contain a private route. Both transports log it at INFO.
+    for transport in ("httpx", "httpx2"):
+        logging.getLogger(transport).setLevel(logging.WARNING)
     try:
         asyncio.run(run(settings()))
     except KeyboardInterrupt:

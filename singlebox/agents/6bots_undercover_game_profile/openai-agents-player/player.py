@@ -1,5 +1,7 @@
 """Interpret and answer the player-visible Undercover game task."""
 
+from __future__ import annotations
+
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -9,11 +11,14 @@ import json
 import random
 import re
 import time
-
-from agents import Agent, ModelBehaviorError, ModelSettings, OpenAIChatCompletionsModel, OpenAIResponsesModel, Runner
-from openai import APIConnectionError, APIError, AsyncOpenAI, InternalServerError, RateLimitError
+from typing import TYPE_CHECKING
 
 from ballot import Clue, ballot_instructions, public_clues, resolve_ballot, sparse_turn, speech_fingerprint
+
+# The wire and rule tests use the same parser without installing a model client.
+if TYPE_CHECKING:
+    from agents import Agent
+    from openai import AsyncOpenAI
 
 NODE = re.compile(r"\[State Machine Task\]\r?\nnode_id:[ \t]*(\w+)\b")
 WORD = re.compile(r"(?:你的)?词是【([^】\r\n]+)】")
@@ -347,6 +352,8 @@ def without_chat_reasoning(agent: Agent) -> Agent:
 class AgentsPlayer:
     def __init__(self, client: AsyncOpenAI, model: str, model_api: str = "responses", *,
                  speech_reasoning: str = "auto", vote_reasoning: str = "auto") -> None:
+        from agents import Agent, ModelSettings, OpenAIChatCompletionsModel, OpenAIResponsesModel
+
         model_class = {"responses": OpenAIResponsesModel, "chat-completions": OpenAIChatCompletionsModel}[model_api]
         self.agent = Agent(
             name="Avernet Undercover Player",
@@ -380,6 +387,9 @@ class AgentsPlayer:
         self.cards: OrderedDict[str, tuple[int | None, str]] = OrderedDict()
 
     async def review_speech(self, task: GameTask, line: str, draft_seconds: float, audit: Callable[..., None]) -> str:
+        from agents import ModelBehaviorError, Runner
+        from openai import APIError
+
         review = speech_review(task, line)
         if review is None:
             return line
@@ -416,6 +426,9 @@ class AgentsPlayer:
         return line
 
     async def __call__(self, task: GameTask, session_id: str, audit: Callable[..., None]) -> str:
+        from agents import ModelBehaviorError, Runner
+        from openai import APIConnectionError, InternalServerError, RateLimitError
+
         if task.kind == "announce":
             return ANNOUNCEMENT
         if task.kind == "ready":

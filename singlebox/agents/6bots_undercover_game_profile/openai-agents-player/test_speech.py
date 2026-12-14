@@ -6,9 +6,10 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from agents import Runner
 from openai import AsyncOpenAI
 
-from player import AgentsPlayer, Runner, parse_task, speech_review
+from player import AgentsPlayer, parse_task, speech_review
 from test_player import SESSION, SPEECH
 
 

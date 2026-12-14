@@ -124,6 +124,23 @@ class WebSocketTest(unittest.IsolatedAsyncioTestCase):
         await self.assert_vote(socket, "structured")
         self.assertEqual(inputs, [VOTE])
 
+    async def test_wrong_group_cannot_consume_a_run_id_or_send_a_word_to_the_model(self):
+        seen = []
+
+        async def decide(task, session, audit):
+            seen.append((session, task.word))
+            return "我投2号"
+
+        await self.start_player(decide)
+        socket = await self.connect_player()
+        foreign = VOTE.replace("手电筒", "隔壁桌的假词")
+        await socket.send(json.dumps(send_task("retry", foreign, bcs_group_id="grp-other")))
+        self.assertEqual((await self.read_frame(socket)).get("error", {}).get("code"), "INVALID_REQUEST")
+        await socket.send(json.dumps(send_task("retry", VOTE, bcs_group_id="grp-test")))
+        self.assertTrue((await self.read_frame(socket))["ok"])
+        await self.assert_vote(socket, "retry")
+        self.assertEqual(seen, [(SESSION, "手电筒")])
+
     async def test_wire_timestamp_rejects_expired_and_shortens_remaining_budget(self):
         budgets = []
 
@@ -240,8 +257,9 @@ class WebSocketTest(unittest.IsolatedAsyncioTestCase):
             except asyncio.CancelledError:
                 cancelled.set()
                 await release.wait()
+                audit("vote_evidence", seat=2, basis="card", refs=["C2"])
                 returned.set()
-                return "我投99号"
+                return "我投2号"
 
         await self.start_player(slow)
         socket = await self.connect_player()
@@ -265,10 +283,13 @@ class WebSocketTest(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(cancelled.wait(), 2)
             finally:
                 release.set()
-            await asyncio.wait_for(returned.wait(), 2)
-            await self.send_vote(socket, run_id, "replay-" + run_id, pk_task())
-            with self.assertRaises(asyncio.TimeoutError):
-                await asyncio.wait_for(socket.recv(), 0.2)
+            with self.assertLogs("bcn", level="INFO") as captured:
+                await asyncio.wait_for(returned.wait(), 2)
+                await self.send_vote(socket, run_id, "replay-" + run_id, pk_task())
+                with self.assertRaises(asyncio.TimeoutError):
+                    await asyncio.wait_for(socket.recv(), 0.2)
+            self.assertEqual([json.loads(r.getMessage())["event"] for r in captured.records],
+                             ["late_result_discarded"])
 
     async def test_abort_discards_late_vote_on_the_wire(self):
         started = asyncio.Event()

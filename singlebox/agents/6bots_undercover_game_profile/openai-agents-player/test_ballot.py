@@ -4,12 +4,12 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from agents import ModelBehaviorError, set_tracing_disabled
+from agents import ModelBehaviorError, Runner, set_tracing_disabled
 import httpx2
 from openai import AsyncOpenAI
 
 from ballot import Clue, public_clues, resolve_ballot
-from player import AgentsPlayer, InvalidOutput, Runner, parse_task, reserve_vote, vote_request
+from player import AgentsPlayer, InvalidOutput, parse_task, reserve_vote, vote_request
 from test_player import SESSION, VOTE, pk_task
 
 

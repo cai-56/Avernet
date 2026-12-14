@@ -39,6 +39,9 @@ def session_key(params: dict) -> str:
     canonical = params.get("bcs_session_id")
     if not isinstance(canonical, str) or not canonical.strip() or params.get("session_key") != canonical:
         raise InvalidTask("canonical_session_required")
+    group = params.get("bcs_group_id")
+    if group is not None and (not isinstance(group, str) or not group.strip() or group != canonical.rpartition(":")[0]):
+        raise InvalidTask("session_group_mismatch")
     return canonical
 
 
@@ -82,7 +85,10 @@ class BotConnection:
 
     async def send(self, frame: dict) -> None:
         async with self.sending:
-            await self.socket.send(json.dumps(frame, ensure_ascii=False))
+            await self._send_locked(frame)
+
+    async def _send_locked(self, frame: dict) -> None:
+        await self.socket.send(json.dumps(frame, ensure_ascii=False))
 
     async def handshake(self, token: str) -> None:
         request_id = str(uuid4())
@@ -210,14 +216,16 @@ class BotConnection:
             self.terminal.popitem(last=False)
         return True
 
-    async def run_event(self, run: Run, state: str, **fields) -> None:
-        await self.send({
+    async def _run_event_locked(self, run: Run, state: str, *, decision: dict | None = None, **fields) -> None:
+        await self._send_locked({
             "type": "event", "event": "chat", "seq": 1,
             "payload": {
                 "runId": run.id, "sessionId": run.session, "seq": 1,
                 "ts": int(time.time() * 1000), "state": state, **fields,
             },
         })
+        if decision is not None:
+            audit(**decision, session_id=run.session, run_id=run.id, node=run.game_task.node)
         audit(state, session_id=run.session, run_id=run.id, node=run.game_task.node,
               elapsed_ms=int((time.monotonic() - run.started) * 1000),
               **({"error_code": fields["errorCode"]} if "errorCode" in fields else {}))
@@ -238,12 +246,28 @@ class BotConnection:
             self.claim(run, "aborted")
             if run.job is not None:
                 run.job.cancel()
-            await self.run_event(run, "aborted", stopReason="aborted")
+            async with self.sending:
+                await self._run_event_locked(run, "aborted", stopReason="aborted")
             await self.response(request_id, {"aborted": True, "aborted_run_ids": [run_id]})
 
     async def respond(self, run: Run) -> None:
+        decision = None
+
+        def remember(event: str, **fields) -> None:
+            nonlocal decision
+            decision = {"event": event, **fields}
+
         def run_audit(event: str, **fields) -> None:
             audit(event, session_id=run.session, run_id=run.id, node=run.game_task.node, **fields)
+
+        def model_audit(event: str, **fields) -> None:
+            if run.outcome is not None:
+                return
+            # Only the ballot actually written to the socket belongs in the delivery log.
+            if event in {"vote_evidence", "forced_pk_vote", "fallback_pk_draw", "fallback_abstain"}:
+                remember(event, **fields)
+            else:
+                run_audit(event, **fields)
 
         def consume_result(task: asyncio.Task) -> None:
             if not task.cancelled():
@@ -259,29 +283,32 @@ class BotConnection:
             reserve = min(1.0, run.timeout / 5) if backup is not None else 0.0
             model_budget = deadline - time.monotonic() - reserve
             if model_budget > 0:
-                worker = asyncio.create_task(self.decide(run.game_task, run.session, run_audit))
+                worker = asyncio.create_task(self.decide(run.game_task, run.session, model_audit))
                 worker.add_done_callback(consume_result)
                 await asyncio.wait({worker}, timeout=model_budget)
             unanswered = worker is None or not worker.done()
-            if time.monotonic() >= deadline or (unanswered and backup is None):
-                if self.claim(run, "timeout"):
-                    await self.run_event(run, "error", errorCode="TIMEOUT", errorMessage="player run timed out")
-                return
-            if unanswered:
-                if self.claim(run, "fallback_at_deadline"):
-                    reply = backup.submit(run_audit, "model_deadline")
-                    await self.run_event(run, "final", content=reply, stopReason="complete")
-                return
-            try:
-                reply = worker.result()
-            except (Exception, asyncio.CancelledError) as error:
-                code = "INVALID_OUTPUT" if isinstance(error, InvalidOutput) else "MODEL_ERROR"
-                if self.claim(run, "error"):
-                    run_audit("decision_failed", error_type=type(error).__name__)
-                    await self.run_event(run, "error", errorCode=code, errorMessage="player could not decide")
-            else:
-                if self.claim(run, "final"):
-                    await self.run_event(run, "final", content=reply, stopReason="complete")
+            # The model can finish on time but wait behind another frame. Keep the run
+            # abortable until we can check its deadline and start writing without yielding.
+            async with self.sending:
+                if time.monotonic() >= deadline or (unanswered and backup is None):
+                    if self.claim(run, "timeout"):
+                        await self._run_event_locked(run, "error", errorCode="TIMEOUT",
+                                                     errorMessage="player run timed out")
+                    return
+                if unanswered:
+                    reply = backup.submit(remember, "model_deadline")
+                else:
+                    try:
+                        reply = worker.result()
+                    except (Exception, asyncio.CancelledError) as error:
+                        code = "INVALID_OUTPUT" if isinstance(error, InvalidOutput) else "MODEL_ERROR"
+                        if self.claim(run, "error"):
+                            run_audit("decision_failed", error_type=type(error).__name__)
+                            await self._run_event_locked(run, "error", errorCode=code,
+                                                         errorMessage="player could not decide")
+                        return
+                if self.claim(run, "fallback_at_deadline" if unanswered else "final"):
+                    await self._run_event_locked(run, "final", decision=decision, content=reply, stopReason="complete")
         finally:
             if worker is not None and not worker.done():
                 worker.cancel()

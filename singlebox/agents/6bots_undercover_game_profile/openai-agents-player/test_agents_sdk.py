@@ -3,18 +3,23 @@
 import asyncio
 from dataclasses import replace
 import json
+import os
+from pathlib import Path
+import secrets
+import sys
+from tempfile import TemporaryDirectory
 import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from agents import ModelBehaviorError, set_tracing_disabled
+from agents import ModelBehaviorError, Runner, set_tracing_disabled
 import httpx2
 from openai import APIConnectionError, AsyncOpenAI, InternalServerError
 from websockets.asyncio.server import serve
 
 from main import CheckFailed, Settings, check
-from player import AgentsPlayer, InvalidOutput, Runner, parse_task, vote_request
+from player import AgentsPlayer, InvalidOutput, parse_task, vote_request
 from test_player import SESSION, SPEECH, VOTE
 
 
@@ -464,6 +469,33 @@ class AgentsSDKTest(unittest.IsolatedAsyncioTestCase):
                 for unusable in [dict(current, round=2), dict(current, speeches=readings[:1])]:
                     with self.assertRaises(APIConnectionError):
                         await player(task_for([unusable]), SESSION, record)
+
+    async def test_cli_does_not_print_private_model_route_or_echoed_error(self):
+        async def reject(reader, writer):
+            await reader.readuntil(b"\r\n\r\n")
+            body = b'{"error":{"message":"private-card-marker","code":"invalid_request"}}'
+            writer.write(b"HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\n"
+                         b"Connection: close\r\nContent-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body)
+            await writer.drain()
+            writer.close()
+
+        async with await asyncio.start_server(reject, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            dummy = secrets.token_hex(16)
+            with TemporaryDirectory() as temp:
+                path = Path(temp) / "session.json"
+                path.write_text(json.dumps(dict(bcs_url="ws://127.0.0.1", bot_uuid="bot", token="test-bcn")))
+                proc = await asyncio.create_subprocess_exec(
+                    sys.executable, str(Path(__file__).with_name("main.py")), "--check-model", "--session-file",
+                    str(path), "--model-api", "chat-completions", "--model", "fixture",
+                    env=dict(os.environ, OPENAI_API_KEY=dummy, NO_PROXY="127.0.0.1",
+                             OPENAI_BASE_URL=f"http://127.0.0.1:{port}/private-route-marker/v1"),
+                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+                result, _ = await asyncio.wait_for(proc.communicate(), 30)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn(b"HTTP 400", result)
+        for marker in (b"private-route-marker", b"private-card-marker", b"test-bcn", dummy.encode()):
+            self.assertNotIn(marker, result)
 
     async def test_model_check_can_run_while_the_stock_bot_owns_its_connection(self):
         config = Settings("ws://127.0.0.1:1", "probe-bot", "fixture", "local", None, "fixture", model_only=True)
