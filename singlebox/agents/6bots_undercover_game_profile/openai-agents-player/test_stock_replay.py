@@ -92,6 +92,16 @@ class StockReplayTest(unittest.TestCase):
                 verify(data)
             obj[key] = previous
 
+    def test_completed_archives_cannot_be_excluded_by_changing_their_status(self):
+        from evidence.verify_archive import verify
+        data = json.loads((Path(__file__).parent / "evidence/stock-archive.json").read_text(encoding="utf-8"))
+        for index in range(len(data["series"])):
+            altered = copy.deepcopy(data)
+            table = altered["series"][index]["tables"][-1]
+            table.update(bcs="running", phase="SPEAK_RUNNING", result=None, sdk_strict=False)
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                verify(altered)
+
     def test_finished_attachments_reconcile_both_rounds_with_the_known_workflows(self):
         from evidence.verify_archive import verify
         data = json.loads((Path(__file__).parent / "evidence/stock-archive.json").read_text(encoding="utf-8"))

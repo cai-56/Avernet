@@ -41,8 +41,10 @@ class FirstUseTests(unittest.TestCase):
             file = self.runtime / "profiles" / name / ".bcs/session.json"
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text(json.dumps({"bot_uuid": name}), encoding="utf-8")
-            participants.append({"bot_uuid": name, "role": "manager" if item["source"] == "referee" else "worker"})
-        self.group = {"group_id": "private-group", "driver_bot_id": "undercover-referee", "participants": participants}
+            participants.append({"actor_kind": "bot", "bot_uuid": name,
+                                 "role": "manager" if item["source"] == "referee" else "worker"})
+        participants.insert(0, {"actor_kind": "human", "bot_uuid": "user", "role": "worker"})
+        self.group = {"group_id": "private-group", "coordinator_bot": "undercover-referee", "participants": participants}
         self.groups = [self.group]
 
     def invoke(self, responses, *, tty=True, reread=None, restart=True, port=True, restored=True):
@@ -87,16 +89,24 @@ class FirstUseTests(unittest.TestCase):
         return json.loads(raw)
 
     def test_choose_only_a_group_with_our_manager_and_all_five_players(self):
-        self.groups.insert(0, dict(self.group, group_id="wrong", driver_bot_id="other"))
+        self.groups.insert(0, dict(self.group, group_id="wrong", coordinator_bot="other"))
         self.groups.append(dict(self.group, group_id="incomplete", participants=self.group["participants"][:-1]))
+        extra = {"actor_kind": "bot", "bot_uuid": "another", "role": "worker"}
+        self.groups.append(dict(self.group, group_id="extra", participants=[*self.group["participants"], extra]))
         self.invoke("1\n\n1\n1\n")
+        self.assertNotIn("extra", self.log.getvalue())
         self.assertIn("private-group", self.log.getvalue())
         self.assertNotIn("incomplete", self.log.getvalue())
         self.assertNotIn("wrong", self.log.getvalue())
         self.assertTrue(self.saved()["six_ports_restored"])
 
+    def test_group_with_driver_bot_key(self):
+        self.group["driver_bot"] = self.group.pop("coordinator_bot")
+        self.invoke("private-group\n", tty=False)
+        self.assertTrue(self.saved()["complete"])
+
     def test_wrong_group_stops_before_session_creation_or_handoff(self):
-        with self.assertRaises(ValueError), patch.object(practice_join, "open_practice_session"):
+        with self.assertRaises(ValueError):
             self.invoke("2\nwrong\n")
         self.assertEqual(self.actions, [])
         self.assertEqual(self.saved()["incomplete_at"], "select_group")

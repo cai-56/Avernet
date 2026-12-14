@@ -83,10 +83,13 @@ class Trial:
             raise RuntimeError("主持身份查询协作群失败。请检查 bcs-cli、BCS 地址和主持人登录状态。") from None
         choices = []
         for item in items:
-            members = {p.get("bot_uuid"): p.get("role") for p in item.get("participants", [])}
+            # list-groups supports both the current driver and legacy coordinator name.
+            manager = item.get("driver_bot") or item.get("coordinator_bot")
+            bots = [p for p in item.get("participants", []) if p.get("actor_kind") == "bot"]
+            members = {p.get("bot_uuid"): p.get("role") for p in bots}
             gid = item.get("group_id")
             if (isinstance(gid, str) and re.fullmatch(r"[\w-]+", gid)
-                    and roster.get(item.get("driver_bot_id")) == "manager" and roster.items() <= members.items()):
+                    and roster.get(manager) == "manager" and len(bots) == 6 and roster == members):
                 choices.append(gid)
         if not choices or (group and group not in choices):
             raise ValueError("未匹配本桌协作群。请核对原主持人和五名玩家的身份与角色。")

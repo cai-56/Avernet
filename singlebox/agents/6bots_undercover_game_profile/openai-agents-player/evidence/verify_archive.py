@@ -284,10 +284,9 @@ def verify(data):
             sid = table["session"]
             require(sid not in seen and re.fullmatch("[a-f0-9]{8}", sid), "Duplicate game")
             seen.add(sid)
-            if table["bcs"] != "completed" or table["phase"] != "FINISHED":
-                require(not table.get("result") and not table["sdk_strict"], "Unclosed game marked verified")
-                counts["unfinished"] += 1
-                continue
+            # Every named session in these three batches closed on both sides.
+            require((table["bcs"], table["phase"]) == ("completed", "FINISHED"),
+                    f"Missing final status for {sid}")
             fixed = group["version"] != VERSIONS[0]
             require(table["format_hints"] == (["speak", "vote"] if fixed else []), "Wrong delivery context")
             if fixed:
@@ -295,6 +294,16 @@ def verify(data):
                         "Missing final-table observation")
             counts.update(replay(table, seen, parse))
         stats.append(counts)
+    # Bind the published comparison to replayed observations, including the separate
+    # terminal-only table and the build in which the natural PK actually occurred.
+    fields = ("finished", "terminal_only", "not_started", "nodes", "traced", "handoffs", "changed",
+              "sdk_strict", "all_verbatim", "speeches", "speech_violations", "valid_votes", "natural_pk")
+    expected = ((4, 0, 2, 73, 58, 58, 6, 3, 3, 5, 1, 5, 0),
+                (3, 1, 0, 89, 68, 68, 1, 2, 2, 6, 0, 7, 1),
+                (3, 0, 0, 58, 46, 46, 0, 3, 3, 4, 0, 4, 0))
+    for version, counts, row in zip(VERSIONS, stats, expected):
+        for name, total in zip(fields, row):
+            require(counts[name] == total, f"{version[:8]} {name}: expected {total}, got {counts[name]}")
     return stats
 
 
