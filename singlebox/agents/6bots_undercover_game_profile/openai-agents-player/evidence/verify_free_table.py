@@ -76,6 +76,14 @@ def stock_ballots(game, parse_vote):
         alive = seats_in(names, "vote_", {"tally", "vote_start"})
         if stage == "regular" and speakers != alive:
             raise ValueError(f"{sid}: regular speakers differ from the active seats")
+        if stage == "pk":
+            # Historical receipts can bind a PK to its preceding regular workflows,
+            # but only a complete tally can establish that the top count was tied.
+            if (index < 3 or ballot_index < 2 or game["ballots"][ballot_index - 2]["stage"] != "regular"
+                    or game["ballots"][ballot_index - 2]["round"] != ballot["round"]
+                    or seats_in(graphs[index - 3]["node_ids"], "speak_", {"collect"}) != alive
+                    or seats_in(graphs[index - 2]["node_ids"], "vote_", {"tally", "vote_start"}) != alive):
+                raise ValueError(f"{sid}: PK requires the regular vote by the same living seats")
         key = sid, ballot["round"], stage
         adjudicate(parse_vote, key, voter, alive, speakers if stage == "pk" else None,
                    ballot["ballot"], ballot["target"])

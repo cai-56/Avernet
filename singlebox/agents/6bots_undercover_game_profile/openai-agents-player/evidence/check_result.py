@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ballot import public_clues, resolve_ballot, sparse_turn
+from referee_nodes import adjudicate_text
 
 REFEREE = Path(__file__).resolve().parents[2] / "referee/skills/undercover-game-referee/scripts/undercover.py"
 
@@ -214,18 +215,16 @@ def player_receipt(state, bot, log, cli, judge, *, counted_votes=False):
         if voting:
             at_vote = {**state, "seats": [{**s, "alive": s["seat"] in living} for s in state["seats"]],
                        "rounds": [{"pk": {"order": speakers}} if pk else {}]}
-            target, reason = judge["parse_vote"](at_vote, seat, raw)
+            target, reason, _ = adjudicate_text(judge, at_vote, seat, raw)
+            recorded = saved["raw"]
+            if (not isinstance(recorded, str) or not recorded.strip() or recorded != recorded.strip()
+                    or adjudicate_text(judge, at_vote, seat, recorded) != (target, reason, saved.get("violation"))):
+                raise ValueError("The archive disagrees with the referee's ballot and violation checks")
             canonical = "我弃权" if reason == "弃权" else f"我投{target}号"
             if ((target is None and reason != "弃权") or saved["target"] != target
                     or saved["note"] != reason or raw != canonical or saved["display"] != raw):
                 raise ValueError("The original referee did not count this canonical ballot")
             if counted_votes:
-                # A manager may submit an actor ID or another accepted representation.
-                # Check both originals under the very same living seats and PK restrictions.
-                recorded = saved["raw"]
-                if (not isinstance(recorded, str)
-                        or judge["parse_vote"](at_vote, seat, recorded) != (target, reason)):
-                    raise ValueError("The archived ballot and SDK ballot parse differently")
                 turn["same_verbatim"] = recorded == raw
             turn["ballot"] = raw
             choices = tuple(n for n in speakers if n != seat)

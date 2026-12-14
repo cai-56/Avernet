@@ -247,6 +247,21 @@ class PlayerReceiptTest(unittest.TestCase):
             with self.subTest(raw=raw), self.assertRaises(ValueError):
                 self.check(counted_votes=True)
 
+    def test_counted_vote_uses_the_referees_leak_check_before_comparing_targets(self):
+        vote = self.state["rounds"][0]["votes"]["1"]
+        for text in ("我投2号，词甲", "我投2号，词乙"):
+            vote["raw"] = text
+            self.assertEqual(self.judge["parse_vote"](self.state | {"rounds": [{}],
+                             "seats": [s | {"alive": True} for s in self.state["seats"]]}, 1, text), (2, None))
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                self.check(counted_votes=True)
+        vote["raw"] = "我投2号" + "。" * 7
+        vote["violation"] = "超过 10 字"
+        self.assertFalse(self.check(counted_votes=True)["turns"][1]["same_verbatim"])
+        vote["violation"] = None
+        with self.assertRaises(ValueError):
+            self.check(counted_votes=True)
+
     def test_counted_vote_option_keeps_speech_and_sdk_format_strict(self):
         speech, vote, pk = self.nodes.values()
         for node, text in ((speech, "改写"), (vote, "我投 2 号"), (pk, "我弃权")):

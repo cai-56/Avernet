@@ -34,6 +34,16 @@ def submission(body, node):
                     "--json", json.dumps(records, ensure_ascii=False)]
 
 
+def adjudicate_text(rules, state, seat, raw):
+    """Apply both checks used by votes-set. Overlength alone does not void a ballot."""
+    limit = rules["VOTE_MAX_CHARS"]
+    _, violation = rules["check_text"](state, seat, raw, limit)
+    target, note = rules["parse_vote"](state, seat, raw)
+    if violation and violation != f"超过 {limit} 字":
+        target, note = None, "投票内容违规，本票作废"
+    return target, note, violation
+
+
 def public_summary(node, receipt):
     phase = receipt.get("phase")
     number = receipt.get("round")

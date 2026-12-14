@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import runpy
 
-from referee_nodes import submission
+from referee_nodes import adjudicate_text, submission
 from referee_turn import SESSION, delivery
 
 
@@ -70,15 +70,11 @@ def vote_outcomes(state, rnd, stage, parents):
     at_vote = {**state, "seats": [{**s, "alive": s["seat"] in living} for s in state["seats"]],
                "rounds": [{} if stage is rnd else {"pk": stage}]}
     rules = original_judge()
-    limit = rules["VOTE_MAX_CHARS"]
     changed, invalid = [], []
     for number in sorted(living):
         seat = str(number)
         text = parents[seat].strip()
-        target, note = rules["parse_vote"](at_vote, number, text)
-        _, violation = rules["check_text"](at_vote, number, text, limit)
-        if violation and violation != f"超过 {limit} 字":
-            target, note = None, "投票内容违规，本票作废"
+        target, note, _ = adjudicate_text(rules, at_vote, number, text)
         if target is None and note != "弃权":
             invalid.append(number)
         if (target, note == "弃权") != (saved[seat]["target"], saved[seat]["note"] == "弃权"):

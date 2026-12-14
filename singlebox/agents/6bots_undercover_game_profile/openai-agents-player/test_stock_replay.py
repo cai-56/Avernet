@@ -43,6 +43,13 @@ class StockReplayTest(unittest.TestCase):
                 verify_spark(data, self.parse_vote)
             obj[key] = previous
 
+    def test_regular_workflows_cannot_be_relabelled_as_pk(self):
+        from evidence.verify_free_table import stock_ballots
+        room = json.loads((Path(__file__).parent / "evidence/spark-delivery.json").read_text(encoding="utf-8"))["sessions"][0]
+        room["ballots"][0]["stage"] = room["vote_evidence"][0]["stage"] = "pk"
+        with self.assertRaises(ValueError):
+            stock_ballots(room, self.parse_vote)
+
     def test_fixed_release_needs_the_original_counted_receipt_for_a_rewritten_vote(self):
         data = json.loads((Path(__file__).parent / "evidence/spark-delivery.json").read_text(encoding="utf-8"))
         verify_deployments(data, self.parse_vote)

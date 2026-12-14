@@ -284,6 +284,13 @@ const sessionRoutingMode = new Map<string, string>();
 /** Session key -> BcsWsClient reference (for task group tool handlers). */
 const sessionKeyToClient = new Map<string, BcsWsClient>();
 
+/** Match the exact live dispatch. Multiple accounts can share a BCS session. */
+export function ownsBcsDelivery(runId: string, client: BcsWsClient, sessionKey: string, sessionId: string): boolean {
+  const ctx = runContexts.get(runId);
+  return !!ctx && !ctx.terminalState && ctx.client === client && ctx.sessionKey === sessionKey &&
+    ctx.bcsSessionId === sessionId && sessionKeyToClient.get(sessionKey) === client;
+}
+
 /** Session key -> task group info (for tool activation checks). */
 const sessionTaskGroupInfo = new Map<string, TaskGroupInfo>();
 
