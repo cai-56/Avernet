@@ -9,7 +9,9 @@ import sys
 import time
 
 HERE = Path(__file__).resolve().parent
-REFEREE = HERE.parents[1] / "referee/skills/undercover-game-referee/scripts/undercover.py"
+sys.path.insert(0, str(HERE.parent))
+from evidence.check_result import REFEREE, player_deliveries, vote_source
+
 INPUT = {"round": 1, "history": [{"round": 1, "speeches": [
     {"seat": 1, "text": "我出门会放在包里，停电时很方便。"},
     {"seat": 2, "text": "我摆在桌上，用完还得清理滴下的东西。"},
@@ -25,7 +27,7 @@ def receipt(session, run_id, bot, graph, nodes, log):
         raise ValueError("This is not the stock onboarding exercise")
     if [n["node_id"] for n in nodes] != list(NODES):
         raise ValueError("Expected the exercise speech and vote nodes")
-    expected = {}
+    expected = set()
     for node in nodes:
         name = node["node_id"]
         if node["run_id"] != run_id or node["status"] != "completed" or node["assignee_bot_id"] != bot:
@@ -33,21 +35,16 @@ def receipt(session, run_id, bot, graph, nodes, log):
         delivery = node.get("delivery_request_id")
         if not isinstance(delivery, str) or not delivery:
             raise ValueError(f"Missing BCN delivery receipt for {name}")
-        expected[(name, delivery)] = []
+        expected.add((name, delivery))
 
-    with log.open(encoding="utf-8") as stream:
-        for line in stream:
-            try:
-                event = json.loads(line)
-            except ValueError:
-                continue
-            if not isinstance(event, dict) or event.get("session_id") != session:
-                continue
-            key = event.get("node"), event.get("run_id")
-            if key in expected and event.get("event") in {"accepted", "final", "aborted", "error"}:
-                expected[key].append(event["event"])
-    if any(events != ["accepted", "final"] for events in expected.values()):
-        raise ValueError("The SDK log must confirm accepted and final for both exact BCN attempts")
+    # Use the same ordering, run and source checks as a completed game.
+    actions = {(name, key): action for _, name, key, _, action
+               in player_deliveries(log, session, 4, only_run=run_id)}
+    if set(actions) != expected:
+        raise ValueError("The SDK log does not match both BCS delivery attempts")
+    speech_action, decision = (actions[node["node_id"], node["delivery_request_id"]] for node in nodes)
+    if speech_action or not decision:
+        raise ValueError("Expected exactly one SDK decision on the vote node")
 
     facts = runpy.run_path(str(REFEREE))
     state = {"words": {"civilian": "手电筒", "undercover": "蜡烛"}, "rounds": [], "seats": [
@@ -67,6 +64,7 @@ def receipt(session, run_id, bot, graph, nodes, log):
         raise ValueError("The stock referee rejected the ballot")
     if vote != canonical:
         raise ValueError("Expected a single canonical SDK ballot")
+    vote_source(decision, INPUT, (1, 2), target, False)
     return {"run": run_id, "sdk_finals": 2, "speech_chars": len(speech), "speech_violations": 0, "vote": canonical}
 
 

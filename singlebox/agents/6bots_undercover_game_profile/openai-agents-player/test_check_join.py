@@ -13,15 +13,35 @@ from evidence.check_join import INPUT, main, onboarding_timing, receipt
 
 def exercise_records(sid, rid, bot):
     graph = {"definition": {"name": "Python 小满 BCN 产物联调"}, "run": {"run_id": rid, "session_id": sid, "status": "completed", "input": INPUT}}
-    nodes = [{"node_id": name, "run_id": rid, "status": "completed", "delivery_request_id": f"delivery-{name}",
+    nodes = [{"node_id": name, "run_id": rid, "status": "completed", "delivery_request_id": f"smnode-{rid}-{name}-0",
               "assignee_bot_id": bot,
               "artifact_text": text} for name, text in (("speak_4", "断电时放在身边。"), ("vote_4", "我投2号"))]
     events = [{"event": event, "session_id": sid, "node": node["node_id"],
                "run_id": node["delivery_request_id"]} for node in nodes for event in ("accepted", "final")]
+    events.insert(-1, dict(events[-1], event="vote_evidence", seat=2, refs=["E2"], basis="card"))
     return graph, nodes, events
 
 
 class HandoffReceiptTest(unittest.TestCase):
+    def test_ballot_must_match_the_single_sdk_decision_before_final(self):
+        args = ("group:test", "sm-835ecde2-1775-4553-b30a-fb575d6c36ea", "xiaoman")
+        graph, nodes, events = exercise_records(*args)
+        with TemporaryDirectory() as tmp:
+            log = Path(tmp) / "worker.log"
+
+            def check(rows):
+                log.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+                return receipt(*args, graph, nodes, log)
+
+            self.assertEqual(check(events)["vote"], "我投2号")
+            for wrong in (dict(events[-2], seat=1, refs=["E1"]), dict(events[-2], refs=["E1"]),
+                          dict(events[-1], event="fallback_abstain"), dict(events[-2], seat=True)):
+                with self.assertRaises(ValueError):
+                    check(events[:-2] + [wrong, events[-1]])
+            for bad in (events[:-2] + [events[-1]], events + [events[-2]], events[:-2] + events[-2:][::-1]):
+                with self.assertRaises(ValueError):
+                    check(bad)
+
     def test_onboarding_clock_uses_the_same_server_session_and_completed_run(self):
         session = {"id": "demo", "session_id": "demo", "created_at": 1000}
         run = {"session_id": "demo", "status": "completed", "created_at": 1500, "completed_at": 1801000}
@@ -37,7 +57,7 @@ class HandoffReceiptTest(unittest.TestCase):
             onboarding_timing("demo", {**session, "id": "other"}, run)
 
     def test_run_recheck_reads_the_default_worker_log_under_a_custom_runtime(self):
-        sid, rid, bot = "group:test", "sm-test", "xiaoman"
+        sid, rid, bot = "group:test", "sm-835ecde2-1775-4553-b30a-fb575d6c36ea", "xiaoman"
         graph, nodes, events = exercise_records(sid, rid, bot)
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -59,7 +79,7 @@ class HandoffReceiptTest(unittest.TestCase):
             self.assertEqual(cli.call_args_list[-1].args[0][-3:], ["session", "get", sid])
 
     def test_exact_session_assignee_and_sdk_attempt_are_required(self):
-        sid, rid, bot = "group:test", "sm-test", "xiaoman"
+        sid, rid, bot = "group:test", "sm-835ecde2-1775-4553-b30a-fb575d6c36ea", "xiaoman"
         graph, nodes, events = exercise_records(sid, rid, bot)
         with TemporaryDirectory() as tmp:
             log = Path(tmp) / "worker.log"
@@ -67,6 +87,10 @@ class HandoffReceiptTest(unittest.TestCase):
             check = lambda: receipt(sid, rid, bot, graph, nodes, log)
             self.assertEqual(check()["vote"], "我投2号")
             nodes[1]["artifact_text"] = "我弃权"
+            with self.assertRaises(ValueError):
+                check()
+            events[-2] = dict(events[-1], event="fallback_abstain")
+            log.write_text("\n".join(map(json.dumps, events)), encoding="utf-8")
             self.assertEqual(check()["vote"], "我弃权")
             for obj, field, wrong in ((graph["run"], "session_id", "another:test"), (graph["run"], "input", {}),
                                       (graph["definition"], "name", "another exercise"), (nodes[0], "assignee_bot_id", "another"),

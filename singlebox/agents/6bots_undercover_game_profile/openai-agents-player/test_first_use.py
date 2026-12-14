@@ -15,8 +15,8 @@ import practice_join
 def sample():
     return {"run": "sm-e740bf35-3fd8-4ec9-8fdb-74c323fad13e", "sdk_finals": 2, "speech_chars": 16,
             "speech_violations": 0, "vote": "我投1号",
-            "timing": {"session_created_at_ms": 1000, "run_created_at_ms": 2000,
-                       "run_completed_at_ms": 3000, "elapsed_seconds": 2.0, "within_30_minutes": True}}
+            "timing": {"session_created_at_ms": 1000, "run_created_at_ms": 1300,
+                       "run_completed_at_ms": 1600, "elapsed_seconds": 0.6, "within_30_minutes": True}}
 
 
 class FirstUseTests(unittest.TestCase):
@@ -34,8 +34,18 @@ class FirstUseTests(unittest.TestCase):
         self.output = StringIO()
         self.log = StringIO()
         self.actions = []
+        bots = json.loads((practice_join.HERE.parent / "bots.json").read_text(encoding="utf-8"))["bots"]
+        participants = []
+        for item in bots:
+            name = item["profile"]
+            file = self.runtime / "profiles" / name / ".bcs/session.json"
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(json.dumps({"bot_uuid": name}), encoding="utf-8")
+            participants.append({"bot_uuid": name, "role": "manager" if item["source"] == "referee" else "worker"})
+        self.group = {"group_id": "private-group", "driver_bot_id": "undercover-referee", "participants": participants}
+        self.groups = [self.group]
 
-    def invoke(self, responses, *, tty=True, reread=None, restart=True, port=True):
+    def invoke(self, responses, *, tty=True, reread=None, restart=True, port=True, restored=True):
         data = StringIO(responses)
         data.isatty = lambda: tty
 
@@ -46,6 +56,9 @@ class FirstUseTests(unittest.TestCase):
                     raise subprocess.CalledProcessError(1, args)
 
         def check(args, **kwargs):
+            if args[1:] == ["--json", "list-groups", "--all"]:
+                self.assertEqual(Path(kwargs["env"]["BOT_DATA_DIR"]).name, "undercover-referee")
+                return json.dumps({"items": self.groups}).encode()
             self.assertIn("private-group:practice", args)
             if "--run" in args:
                 self.actions.append("reread")
@@ -58,7 +71,7 @@ class FirstUseTests(unittest.TestCase):
               patch.object(practice_join.Path, "cwd", return_value=self.root),
               patch.object(practice_join, "table_model_settings", return_value={}),
               patch.object(practice_join, "open_practice_session", return_value="private-group:practice") as create,
-              patch.object(practice_join, "port_open", side_effect=[port] * 6 + [True, False, True]),
+              patch.object(practice_join, "port_open", side_effect=[port] * 6 + [True, False, True] + [restored] * 6),
               patch.object(practice_join, "connected_worker"),
               patch.object(practice_join.subprocess, "run", side_effect=command),
               patch.object(practice_join.subprocess, "check_output", side_effect=check)):
@@ -72,6 +85,21 @@ class FirstUseTests(unittest.TestCase):
         self.assertNotIn("private", raw)
         self.assertNotIn(str(self.root), raw)
         return json.loads(raw)
+
+    def test_choose_only_a_group_with_our_manager_and_all_five_players(self):
+        self.groups.insert(0, dict(self.group, group_id="wrong", driver_bot_id="other"))
+        self.groups.append(dict(self.group, group_id="incomplete", participants=self.group["participants"][:-1]))
+        self.invoke("1\n\n1\n1\n")
+        self.assertIn("private-group", self.log.getvalue())
+        self.assertNotIn("incomplete", self.log.getvalue())
+        self.assertNotIn("wrong", self.log.getvalue())
+        self.assertTrue(self.saved()["six_ports_restored"])
+
+    def test_wrong_group_stops_before_session_creation_or_handoff(self):
+        with self.assertRaises(ValueError), patch.object(practice_join, "open_practice_session"):
+            self.invoke("2\nwrong\n")
+        self.assertEqual(self.actions, [])
+        self.assertEqual(self.saved()["incomplete_at"], "select_group")
 
     def test_piped_run_is_automated_and_rechecks_existing_run_after_restoring(self):
         self.invoke("private-group:old\n", tty=False)
@@ -89,6 +117,40 @@ class FirstUseTests(unittest.TestCase):
             first_use.review(dict(record, within_30_minutes=False))
         self.assertTrue(record["complete"] and record["within_30_minutes"])
         self.assertEqual(list(record["elapsed_ms"]), ["input_ready", "first_receipt", "restored", "verified"])
+
+    def test_manual_retry_after_failed_first_attempt_cannot_be_counted_as_first(self):
+        with self.assertRaises(RuntimeError):
+            self.invoke("1\nprivate-group\n", port=False)
+        self.invoke("1\nprivate-group\n1\n")
+        result = json.loads(self.output.getvalue())
+        self.assertEqual(result["operator"], "repeat")
+        self.assertEqual(result["local_attempt"], 2)
+        log = self.runtime / "undercover-openai-agents"
+        counts = first_use.summary(log)
+        self.assertEqual((counts["attempts"], counts["unfinished"], counts["unassisted_first"]), (2, 1, 0))
+        (log / "first-use-copy.json").write_text(json.dumps(result), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            first_use.summary(log)
+
+    def test_impossible_clock_or_missing_post_restore_check_cannot_pass(self):
+        self.invoke("1\nprivate-group\n1\n")
+        report = self.saved()
+        with self.assertRaises(ValueError):
+            first_use.review(dict(report, six_ports_restored=False))
+        with self.assertRaises(ValueError):
+            first_use.review(dict(report, local_attempt=2))
+        report["elapsed_ms"] = dict.fromkeys(report["elapsed_ms"], 0)
+        report["receipt"]["timing"].update(run_completed_at_ms=4000, elapsed_seconds=3.0)
+        with self.assertRaises(ValueError):
+            first_use.review(report)
+        with self.assertRaises(ValueError):
+            first_use.review({"complete": False})
+
+    def test_partial_restoration_stops_before_reread(self):
+        with self.assertRaises(RuntimeError):
+            self.invoke("private-group\n", tty=False, restored=False)
+        self.assertEqual(self.saved()["incomplete_at"], "restore")
+        self.assertNotIn("reread", self.actions)
 
     def test_first_reader_with_help_and_slow_setup_is_not_an_independent_pass(self):
         times = [0, 10**9, 1799 * 10**9, 1800 * 10**9, 1800 * 10**9 + 1]

@@ -87,7 +87,7 @@ def assigned_turns(state, seat):
     return expected
 
 
-def player_deliveries(log, session, seat, *, speech_run=None):
+def player_deliveries(log, session, seat, *, speech_run=None, only_run=None):
     decisions = {"vote_evidence", "forced_pk_vote", "fallback_pk_draw", "fallback_abstain"}
     deliveries = {}
     with log.open(encoding="utf-8") as stream:
@@ -99,6 +99,8 @@ def player_deliveries(log, session, seat, *, speech_run=None):
             if not isinstance(row, dict) or row.get("session_id") != session:
                 continue
             if row.get("node") not in (f"speak_{seat}", f"vote_{seat}"):
+                continue
+            if only_run is not None and not str(row.get("run_id")).startswith(f"smnode-{only_run}-"):
                 continue
             if speech_run is not None:
                 prefix = f"smnode-{speech_run}-speak_{seat}-"
@@ -120,19 +122,20 @@ def vote_source(action, game, choices, target, pk):
     if not action:
         return {"decision": "unattributed"}
     kind = action["event"]
-    if action.get("seat") != target or (kind == "fallback_abstain") != (target is None):
+    if (type(action.get("seat")) is not type(target) or action.get("seat") != target
+            or (kind == "fallback_abstain") != (target is None)):
         raise ValueError("The SDK decision disagrees with the counted ballot")
     if kind in ("forced_pk_vote", "fallback_pk_draw") and (not pk or (kind == "forced_pk_vote") != (len(choices) == 1)):
         raise ValueError("The ballot type is inconsistent with the PK candidates")
     if kind != "vote_evidence":
         return {"decision": kind}
     clues = public_clues(game["history"])
-    refs = action["refs"]
-    if (not isinstance(refs, list) or len(refs) not in (1, 2) or any(r not in clues for r in refs)
+    refs = action.get("refs")
+    if (not isinstance(refs, list) or len(refs) not in (1, 2) or any(not isinstance(r, str) or r not in clues for r in refs)
             or clues[refs[0]].seat != target):
         raise ValueError("The cited public speech does not belong to the counted seat")
     if sparse_turn(clues):
-        if action["basis"] != "card" or (len(refs) == 2 and clues[refs[1]].seat == target):
+        if action.get("basis") != "card" or (len(refs) == 2 and clues[refs[1]].seat == target):
             raise ValueError("Invalid source for a ranked ballot")
     else:
         draft = json.dumps({"lead": refs[0], "context": refs[1] if len(refs) == 2 else None})

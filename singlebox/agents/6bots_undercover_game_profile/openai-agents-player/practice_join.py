@@ -216,7 +216,7 @@ def practice(session, runtime, cli, *, table_model=False, group=None, trial=None
     mixed.mkdir(parents=True, exist_ok=True)
     with practice_lock(mixed):
         if trial:
-            trial.check_table(HERE.parent / "bots.json", port_open)
+            group = trial.check_table(HERE.parent / "bots.json", port_open, cli, manager_env, group)
         if group is not None:
             session = open_practice_session(cli, group, manager_env)
         if trial:
@@ -263,7 +263,7 @@ def practice(session, runtime, cli, *, table_model=False, group=None, trial=None
                 if trial:
                     trial.received(json.loads(result))
             if trial:
-                trial.restored()
+                trial.restored(port_open)
                 repeat = subprocess.check_output([*check, "--run", trial.run], env=env, timeout=130)
                 trial.compare(json.loads(repeat))
                 return

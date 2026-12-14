@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 import time
 from uuid import uuid4
@@ -31,7 +32,8 @@ def safe_receipt(data):
     stamps = ("session_created_at_ms", "run_created_at_ms", "run_completed_at_ms")
     start, submitted, end = (timing.get(key) for key in stamps)
     if (any(type(n) is not int for n in (start, submitted, end)) or not 0 < start <= submitted <= end
-            or timing.get("elapsed_seconds") != (end - start) / 1000
+            or type(timing.get("elapsed_seconds")) not in (float, int)
+            or timing["elapsed_seconds"] != (end - start) / 1000
             or timing.get("within_30_minutes") is not (end - start <= 1_800_000)):
         raise ValueError("Invalid BCS timing")
     run = data.get("run")
@@ -56,13 +58,45 @@ class Trial:
         self.report["elapsed_ms"][event] = elapsed
         return elapsed
 
-    def check_table(self, manifest, port_open):
+    def check_table(self, manifest, port_open, cli, env, group):
         data = json.loads(manifest.read_text(encoding="utf-8"))
         ports = [data["port_start"] + i * data["port_step"] for i in range(len(data["bots"]))]
         if len(set(ports)) != 6 or not all(port_open(port) for port in ports):
             raise RuntimeError("请先启动原版六席，确认六个本地端口可连接。")
         self.report["six_ports_open"] = True
+        self.ports = ports
+        self.phase = "select_group"
+        profiles = Path(env["BOT_DATA_DIR"]).parent
+        roster = {}
+        for bot in data["bots"]:
+            path = profiles / bot["profile"] / ".bcs/session.json"
+            identity = json.loads(path.read_text(encoding="utf-8"))["bot_uuid"]
+            if not isinstance(identity, str) or not identity or identity in roster:
+                raise ValueError("请检查是否已分别注册六个 Bot。")
+            roster[identity] = "manager" if bot["source"] == "referee" else "worker"
+
+        try:
+            result = subprocess.check_output([cli, "--json", "list-groups", "--all"], env=env, timeout=25,
+                                             stderr=subprocess.PIPE)
+            items = json.loads(result)["items"]
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+            raise RuntimeError("主持身份查询协作群失败。请检查 bcs-cli、BCS 地址和主持人登录状态。") from None
+        choices = []
+        for item in items:
+            members = {p.get("bot_uuid"): p.get("role") for p in item.get("participants", [])}
+            gid = item.get("group_id")
+            if (isinstance(gid, str) and re.fullmatch(r"[\w-]+", gid)
+                    and roster.get(item.get("driver_bot_id")) == "manager" and roster.items() <= members.items()):
+                choices.append(gid)
+        if not choices or (group and group not in choices):
+            raise ValueError("未匹配本桌协作群。请核对原主持人和五名玩家的身份与角色。")
+        if not group:
+            numbers = {str(i): gid for i, gid in enumerate(choices, 1)}
+            for i, gid in numbers.items():
+                notice(f"{i}  {gid}")
+            group = ask("请输入要练习的空闲群编号，按 Ctrl-C 退出。", numbers)
         self.phase = "create_session"
+        return group
 
     def received(self, result):
         self.report["receipt"] = safe_receipt(result)
@@ -71,7 +105,10 @@ class Trial:
         self.phase = "restore"
         notice(f"已收到发言和投票回执，正在恢复原席并复查 {self.run}。请等到命令退出。")
 
-    def restored(self):
+    def restored(self, port_open):
+        if not all(port_open(port) for port in self.ports):
+            raise RuntimeError("换席后未能确认六个端口。请检查六席状态。")
+        self.report["six_ports_restored"] = True
         self.mark("restored")
         self.phase = "reread"
 
@@ -80,6 +117,20 @@ class Trial:
             raise ValueError("The reread does not match the live receipt.")
         self.mark("verified")
         self.phase = "feedback"
+
+
+def local_attempt(directory):
+    """Conservative count for one local table. An unreadable record is never a fresh start."""
+    count = 1
+    for path in directory.glob("first-use-*.json"):
+        try:
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(saved, dict) and saved.get("operator") == "automation":
+                continue
+        except (OSError, ValueError):
+            pass
+        count += 1
+    return count
 
 
 def guided(practice, runtime, cli):
@@ -95,9 +146,14 @@ def guided(practice, runtime, cli):
         operators = {"1": "first_self_report", "2": "repeat", "3": "automation"}
         report["operator"] = (ask("1 首次阅读并操作  2 已读过或重试  3 自动化", operators)
                               if sys.stdin.isatty() else "automation")
-        value = ask("请粘贴协作群 ID 或本桌完整会话 ID，然后回车开始换席练习。")
+        if report["operator"] != "automation":
+            report["local_attempt"] = local_attempt(directory)
+            if report["operator"] == "first_self_report" and report["local_attempt"] > 1:
+                notice("此运行目录已有手动或未确认的尝试，本次按重试留档。")
+                report["operator"] = "repeat"
+        value = ask("粘贴本桌群 ID 或完整会话 ID。直接回车可列出匹配六席的群。")
         group = value.partition(":")[0]
-        if (not group or value.startswith(("-", "sk-")) or value.count(":") > 1 or value.endswith(":")
+        if ((not group and (value or not sys.stdin.isatty())) or value.startswith(("-", "sk-")) or value.count(":") > 1 or value.endswith(":")
                 or any(c.isspace() or not c.isprintable() or c in "/\\" for c in value)):
             raise ValueError("请从牌桌复制协作群 ID 或完整会话 ID。")
         trial.mark("input_ready")
@@ -132,6 +188,15 @@ def review(record):
     if not isinstance(record, dict) or type(record.get("complete")) is not bool:
         raise ValueError("Expected a first-use record")
     if not record["complete"]:
+        phase = record.get("incomplete_at")
+        clock = record.get("elapsed_ms")
+        if (phase not in ("instructions", "setup", "select_group", "create_session", "install", "preflight",
+                          "handoff", "exercise", "restore", "reread", "feedback")
+                or not isinstance(clock, dict) or type(clock.get("stopped")) is not int
+                or clock["stopped"] < 0 or "within_30_minutes" in record):
+            raise ValueError("Invalid interrupted attempt")
+        if "receipt" in record:
+            safe_receipt(record["receipt"])
         return "未完成"
     if "incomplete_at" in record or record.get("six_ports_open") is not True:
         raise ValueError("Missing initial table check or incomplete exercise")
@@ -143,18 +208,53 @@ def review(record):
     times = [clock[name] for name in steps]
     if any(type(t) is not int or t < 0 for t in times) or times != sorted(times):
         raise ValueError("Timing checkpoints out of order")
-    on_time = times[-1] <= 1_800_000 and receipt["timing"]["within_30_minutes"]
+    # BCS may truncate the session creation time to the start of a second.
+    timing = receipt["timing"]
+    if timing["run_completed_at_ms"] - timing["session_created_at_ms"] > times[1] - times[0] + 1000:
+        raise ValueError("BCS timing exceeds the local exercise interval")
+    on_time = times[-1] <= 1_800_000 and timing["within_30_minutes"]
     if record.get("within_30_minutes") is not on_time:
         raise ValueError("Inconsistent 30-minute result")
     operator, help_used = record.get("operator"), record.get("help")
+    if "six_ports_restored" in record and record["six_ports_restored"] is not True:
+        raise ValueError("Missing post-restore port check")
     if operator == "automation" and help_used == "automated":
         label = "自动化"
     elif operator in ("first_self_report", "repeat") and help_used in ("none", "assisted", "unknown"):
+        attempt = record.get("local_attempt")
+        if (type(attempt) is not int or attempt < 1 or record.get("six_ports_restored") is not True
+                or (operator == "first_self_report" and attempt != 1)):
+            raise ValueError("Missing or inconsistent local attempt or restoration check")
         label = "首次操作（自报）" if operator == "first_self_report" else "已读或重试"
         label += {"none": "，无指导", "assisted": "，有指导", "unknown": "，指导情况未知"}[help_used]
     else:
         raise ValueError("Inconsistent operator and help fields")
     return f"{label}，复查用时 {times[-1] / 1000:.3f} 秒，{'30 分钟内' if on_time else '超时'}"
+
+
+def summary(directory):
+    """Review all retained attempts on one workstation. No user identity is inferred."""
+    counts = dict(attempts=0, unfinished=0, automated=0, unassisted_first=0, abstentions=0)
+    seen = set()
+    for path in sorted(directory.glob("first-use-*.json")):
+        row = json.loads(path.read_text(encoding="utf-8"))
+        review(row)
+        counts["attempts"] += 1
+        counts["automated"] += row.get("operator") == "automation"
+        if "receipt" in row:
+            run = row["receipt"]["run"]
+            if run in seen:
+                raise ValueError("Duplicate BCS run in first-use records")
+            seen.add(run)
+        if not row["complete"]:
+            counts["unfinished"] += 1
+            continue
+        counts["abstentions"] += row["receipt"]["vote"] == "我弃权"
+        counts["unassisted_first"] += (row["operator"] == "first_self_report" and row["help"] == "none"
+                                       and row["within_30_minutes"])
+    if not counts["attempts"] or counts["unassisted_first"] > 1:
+        raise ValueError("Expected records from a single runtime directory")
+    return counts
 
 
 if __name__ == "__main__":
@@ -164,6 +264,9 @@ if __name__ == "__main__":
     parser.add_argument("record", type=Path)
     args = parser.parse_args()
     try:
-        print(review(json.loads(args.record.read_text(encoding="utf-8"))))
+        if args.record.is_dir():
+            print(json.dumps(summary(args.record), indent=2))
+        else:
+            print(review(json.loads(args.record.read_text(encoding="utf-8"))))
     except (OSError, ValueError) as error:
         parser.error(str(error))
