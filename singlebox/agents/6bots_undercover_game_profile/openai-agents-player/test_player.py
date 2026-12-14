@@ -3,7 +3,9 @@ from collections import OrderedDict
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import time
 import unittest
+from unittest.mock import patch
 
 from bcn import BotConnection, request
 from player import InvalidOutput, parse_task, validate_output
@@ -153,12 +155,16 @@ class RunTest(unittest.IsolatedAsyncioTestCase):
 
         socket = SlowSocket()
         bot = BotConnection(socket, BOT, decide, OrderedDict())
-        with self.assertLogs("bcn", level="INFO") as captured:
+        with patch("bcn.time", wraps=time) as clock, self.assertLogs("bcn", level="INFO") as captured:
             await bot.handle(send_task("first", SPEECH))
-            await bot.handle(send_task("queued", VOTE, timeout_ms=120 if scenario == "expire" else 2000))
+            await bot.handle(send_task("queued", VOTE, timeout_ms=30_000))
             await asyncio.wait_for(ready.wait(), 2)
+            # Drain worker completion callbacks and queue the writer before changing its clock.
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
             if scenario == "expire":
-                await asyncio.sleep(0.16)
+                # Only advance the player's clock. The event loop and its timeouts stay real.
+                clock.monotonic.return_value = time.monotonic() + 31
             elif scenario == "abort":
                 # Release the previous write on the next loop turn, after chat.abort is received.
                 asyncio.get_running_loop().call_soon(release.set)
@@ -173,8 +179,11 @@ class RunTest(unittest.IsolatedAsyncioTestCase):
         if scenario == "expire":
             self.assertEqual(second.get("errorCode"), "TIMEOUT")
         rows = [json.loads(r.getMessage()) for r in captured.records]
-        self.assertEqual([r["event"] for r in rows if r.get("run_id") == "queued"],
-                         ["accepted", "vote_evidence", "final"] if state == "final" else ["accepted", state])
+        events = [r["event"] for r in rows if r.get("run_id") == "queued"]
+        # The worker callback may report the discarded result on either side of cancellation.
+        if state == "aborted" and "late_result_discarded" in events:
+            events.remove("late_result_discarded")
+        self.assertEqual(events, ["accepted", "vote_evidence", "final"] if state == "final" else ["accepted", state])
 
     async def test_completed_vote_expires_while_another_frame_is_sending(self):
         await self.check_queued_vote("expire", "error", None)
