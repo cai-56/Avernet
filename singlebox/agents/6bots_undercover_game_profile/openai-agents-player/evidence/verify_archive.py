@@ -1,0 +1,306 @@
+"""Replay the published, redacted handoffs. Records are observations, not signed BCS events."""
+from collections import Counter
+import hashlib
+import json
+from pathlib import Path
+import re
+import runpy
+
+HERE = Path(__file__).resolve().parent
+REFEREE = HERE.parents[1] / "referee/skills/undercover-game-referee/scripts/undercover.py"
+DECISIONS = {"vote_evidence", "forced_pk_vote", "fallback_pk_draw", "fallback_abstain"}
+
+
+VERSIONS = (
+    "b2991cf34a5bc36fc59eb906a055464687eb82ad",
+    "19185788ada8823182859c8aae4a313122bfdf51",
+    "d0eef893973eb98cd6dc90bb75b42750992836f2",
+)
+ATTEMPTS = (
+    ["47fab1ee", "db1fdb13", "8d92c8e9", "local_build_pin", "local_checkout", "c42a535a"],
+    ["7dd580e1", "e58ee2e2", "25a919c3", "e2fe1208"],
+    ["1a6b3d54", "54a89733", "dd72160e"],
+)
+ACTIONS = {"speeches", "speech_violations", "valid_votes", "abstentions", "invalid_votes"}
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def seat_list(values, allowed):
+    return (isinstance(values, list) and all(type(s) is int and s in allowed for s in values)
+            and len(values) == len(set(values)))
+
+
+def leaders(votes, living, candidates, pk):
+    """Recount the six-seat table, treating a zero-vote tie as no PK."""
+    require(set(votes) == set(map(str, living)), "Incomplete or extra seat in the tally")
+    counts = Counter()
+    for seat, target in votes.items():
+        if target == "invalid" or (not pk and target == "abstain"):
+            continue
+        require(type(target) is int and target in candidates and target != int(seat), "Illegal vote")
+        counts[str(target)] += 1
+    highest = max(counts.values(), default=0)
+    return sorted(int(s) for s, count in counts.items() if count == highest), dict(counts)
+
+
+def sdk_turn(flow, seat, living, speakers, pk, parse, stats):
+    kind = flow["kind"]
+    sdk = flow.get("sdk")
+    assigned = seat in (speakers if kind == "speak" else living)
+    require(bool(sdk) == assigned, "Missing or extraneous SDK turn")
+    if not assigned:
+        return
+    events = sdk["events"]
+    prefix = f"smnode-{flow['run']}-{kind}_{seat}-"
+    require(re.fullmatch(re.escape(prefix) + r"\d+", sdk["delivery"]) and sdk["elapsed_ms"] >= 0
+            and events[0] == "accepted" and events[-1] == "final"
+            and not set(events[1:-1]) & {"accepted", "final", "error", "aborted"}, "Invalid delivery order")
+    decisions = [e for e in events if e in DECISIONS]
+    if kind == "speak":
+        require(not decisions, "Speech attributed to a ballot decision")
+        violation = sdk["source_violation"]
+        require(type(violation) is bool and (violation or flow["lengths"][str(seat)][0] <= 25)
+                and (not violation or seat in flow["changed"] or seat in flow["violations"]),
+                "Speech ruling differs from the source")
+        stats["speeches"] += 1
+        stats["source_violations"] += int(sdk["source_violation"])
+        stats["speech_violations"] += int(seat in flow["violations"])
+        stats["pk_speeches"] += int(pk)
+        return
+    require(len(decisions) == 1, "Missing or repeated ballot decision")
+    state = {"seats": [{"seat": s, "alive": True, "kind": "bot", "bot_uuid": f"seat-{s}", "display": f"{s}号"} for s in living],
+             "rounds": [{"pk": {"order": speakers}} if pk else {}]}
+    target, note = parse(state, seat, sdk["ballot"])
+    original, archived = (flow[k][str(seat)] for k in ("original", "counted"))
+    require(original == archived and
+            ((original == "abstain" and note == "弃权" and sdk["ballot"] == "我弃权") or
+             (type(original) is int and original == target and note is None and sdk["ballot"] == f"我投{target}号")),
+            "Player ballot differs from the recorded decision")
+    choice = decisions[0]
+    eligible = set(speakers) - {seat}
+    if choice == "vote_evidence":
+        require(target in eligible and sdk.get("cited_seat") == target and (not pk or len(eligible) > 1),
+                "Wrong cited seat or forced PK attributed to a free choice")
+    elif choice == "fallback_abstain":
+        require(not pk and original == "abstain", "PK abstention")
+    else:
+        require(pk and target in eligible and (choice == "forced_pk_vote") == (len(eligible) == 1),
+                "PK decision does not match the legal candidates")
+    stats[choice] += 1
+    stats["valid_votes" if target else "abstentions"] += 1
+    stats["pk_votes"] += int(pk)
+
+
+def replay(table, seen, parse):
+    sid, seat, receipt = table["session"], table["seat"], table["result"]
+    require(type(table["sdk_strict"]) is bool and receipt["winner"] in ("civilian", "undercover")
+            and table["announced"] is True and type(seat) is int and 1 <= seat <= 6
+            and table["starts"] == 1 and table["recovery"] == 0 and table["restored"] is True
+            and table["checks"] > 0 and table["reread"] is True and receipt["session_suffix"] == sid
+            and receipt["bcs_status"] == table["bcs"] == "completed"
+            and receipt["referee_phase"] == table["phase"] == "FINISHED"
+            and receipt["result_verified"] is True and receipt["status"] == "verified"
+            and re.fullmatch("[a-f0-9]{64}", receipt["result_sha256"]), f"{sid}: incomplete result")
+    living = speakers = list(range(1, 7))
+    stats = Counter()
+    # All final attachments were checked against the tally. Later samples also
+    # captured the actual revealed state, independently of the attachment.
+    spy = receipt["published_undercover"]
+    require(type(spy) is int and spy in living, "Invalid published role")
+    if "revealed" in table:
+        roles = table["revealed"]
+        require(roles["max_rounds"] == 6 and roles["undercover"] == [spy]
+                and seat_list(roles["undercover"], living), "Expected the default six-seat configuration")
+    winner = regular_elimination = None
+    previous, rnd, pk, kind = table["start_ms"], 1, False, "speak"
+    for flow in table["flows"]:
+        rid = flow["run"]
+        require(winner is None and rid not in seen and re.fullmatch("sm-[a-f0-9-]{36}", rid) and previous <= flow["time"]
+                and (flow["kind"], flow["round"], flow["stage"]) == (kind, rnd, "pk" if pk else "regular"),
+                f"{sid}: invalid workflow or PK sequence")
+        previous = flow["time"]
+        seen.add(rid)
+        seats = speakers if kind == "speak" else living
+        nodes = ["collect"] if kind == "speak" else ["vote_start", "tally"]
+        nodes += [f"{kind}_{s}" for s in seats]
+        require(flow["done"] is True and flow["completed"] == len(nodes) and sorted(flow["nodes"]) == sorted(nodes)
+                and flow["render"] == 1, f"{rid}: wrong seats or incomplete workflow")
+        for key in ("changed", "wrapped", "violations", "parents_verified", "archive_verified"):
+            require(seat_list(flow[key], seats), f"{rid}: invalid {key} seats")
+        different = set(flow["changed"])
+        require(set(flow["wrapped"]) <= different, f"{rid}: wrapper without text change")
+        stats["nodes"] += len(nodes)
+        stats["wrapped"] += len(flow["wrapped"])
+        stats["changed"] += len(different)
+        stats["sdk_changed"] += int(seat in different)
+        stats["handoffs"] += len(seats)
+        if "sha256" in flow:
+            start, end = flow["sha256"]
+            require(all(re.fullmatch("[0-9a-f]{64}", digest) for digest in (start, end))
+                    and (start == end) == (not different), "Text comparison and digests disagree")
+        traced = (set(flow["parents_verified"]) & set(flow["archive_verified"])) if flow["args"] == 1 else set()
+        stats["traced"] += len(traced)
+        stats["sdk_traced"] += int(seat in traced)
+        sdk_turn(flow, seat, living, speakers, pk, parse, stats)
+        if kind == "speak":
+            require(set(flow["lengths"]) == set(map(str, speakers)), "Missing speech length")
+            bold = flow.get("dropped_outer_bold", [])
+            require(seat_list(bold, different), "Removed bold must remain a recorded change")
+            stats["dropped_outer_bold"] += len(bold)
+            for s in speakers:
+                source, saved = flow["lengths"][str(s)]
+                require(source > 0 and saved > 0 and (s in different or source == saved)
+                        and (s not in bold or source == saved + 4)
+                        and (saved <= 25 or s in flow["violations"]), "Inconsistent speech length or ruling")
+            kind = "vote"
+            continue
+        require(seat_list(flow["parsed"], living) and flow["parsed"] == living and flow["pending"] is False,
+                "Incomplete referee decisions")
+        require(seat_list(flow["order"], speakers) and flow["order"] == speakers,
+                "Referee candidates differ from expected speakers")
+        original, before = leaders(flow["original"], living, speakers, pk)
+        counted, after = leaders(flow["counted"], living, speakers, pk)
+        require(flow["tie"] is (len(counted) != 1) and all(type(v) is int for v in flow["counts"].values())
+                and after == flow["counts"] and before == after and original == counted
+                and flow["original"] == flow["counted"], "Natural count differs from the actual tally")
+        kind = "speak"
+        require(flow["eliminated"] is None or type(flow["eliminated"]) is int, "Invalid elimination")
+        if not pk and len(counted) > 1:
+            # The referee later copies the PK elimination back to the regular round.
+            pk, speakers = True, counted
+            regular_elimination = flow["eliminated"]
+            stats["tied_pk"] += 1
+            stats["natural_pk"] += int(not different and traced == set(living)
+                                       and not any(v == "invalid" for v in flow["original"].values()))
+            continue
+        eliminated = counted[0] if len(counted) == 1 else None
+        require(flow["eliminated"] == eliminated and (not pk or regular_elimination == eliminated),
+                "Elimination differs from tally or regular round backfill")
+        if eliminated:
+            living.remove(eliminated)
+        if spy not in living:
+            winner = "civilian"
+        elif len(living) <= 2 or rnd >= 6:
+            winner = "undercover"
+        pk, speakers, rnd = False, living, rnd + 1
+    require(winner == receipt["winner"], "Inconsistent winning side or premature termination")
+    require(kind == "speak" and not pk and rnd > 1 and rnd - 1 == receipt["round"], "Incomplete round")
+    require(set(table["actions"]) == ACTIONS
+            and all(type(value) is int and stats[k] == value for k, value in table["actions"].items())
+            and (not table["sdk_strict"] or not stats["sdk_changed"]), "SDK totals or strict mismatch")
+    stats["sdk_strict"] = int(table["sdk_strict"])
+    stats["outcome_replayed"] = 1
+    stats["all_verbatim"] = int(not stats["changed"] and stats["traced"] == stats["handoffs"])
+    stats["finished"] = 1
+    return stats
+
+
+def verify_published_votes(attachment, table, *, prior):
+    """Two old or partial rooms have the public result but no original six-seat source comparison."""
+    sid = table["session_suffix"] if prior else table["session"]
+    # Pin the redacted tally itself, including its reference to the private file digest.
+    expected_hash = ("e14b657b426edb4fb6481a04e9f83cf6eab88109e11b0bd6822c54b4042e4230" if prior else
+                     "9f748bb7522e5a6a9a0873d52f8c069c7ad3b4363f570c8c6be2d2f025ad22d7")
+    public = json.dumps(attachment, sort_keys=True, separators=(",", ":")).encode()
+    require(attachment["session"] == sid and hashlib.sha256(public).hexdigest() == expected_hash
+            and attachment["winner"] == "civilian" and type(attachment["undercover"]) is int
+            and len(attachment["tallies"]) == len(table["ballots"]) == 2 and len(table["graphs"]) == 4,
+            "Unexpected two-tally receipt")
+    living = candidates = list(range(1, 7))
+    for idx, (row, ballot) in enumerate(zip(attachment["tallies"], table["ballots"])):
+        pk = prior and idx == 1
+        phase = "pk" if pk else "regular"
+        require((row["round"], row["stage"]) == (ballot["round"], ballot["stage"]) == (1 if prior else idx + 1, phase),
+                "Wrong published tally order")
+        leaders_now, counted = leaders(row["votes"], living, candidates, pk)
+        target = row["votes"][str(table["seat"])]
+        require(counted == row["counts"] and target == ballot["target"] and ballot["ballot"] == f"我投{target}号",
+                "Published vote or count disagrees with the player record")
+        if prior:
+            speech, vote = table["graphs"][2 * idx:2 * idx + 2]
+            decision = table["vote_evidence"][idx]
+            require(set(speech["node_ids"]) == {"collect", *(f"speak_{n}" for n in candidates)}
+                    and set(vote["node_ids"]) == {"vote_start", "tally", *(f"vote_{n}" for n in living)}
+                    and decision["run"] == vote["run"] and decision["sent_final"] is True
+                    and decision["artifact"] == ballot["ballot"] and decision["sources"][0]["seat"] == target,
+                    "Wrong PK workflow, seats or delivery")
+        if prior and not idx:
+            require(len(leaders_now) > 1, "No highest positive tie in the published result")
+            candidates = leaders_now
+        else:
+            require(len(leaders_now) == 1 and (leaders_now[0] == attachment["undercover"]) == (idx == 1),
+                    "Wrong elimination or winning round")
+            living.remove(leaders_now[0])
+
+
+def verify(data):
+    require(data["stock_referee"] is True and data["human"] == "automated" and data["model"] == "Spark-X2.6",
+            "Wrong protocol")
+    earlier = json.loads((HERE / "grounded-games.json").read_text(encoding="utf-8"))
+    prior = next(g for g in earlier["sessions"] if g["session_suffix"] == "222fddd0")
+    require(earlier["player_commit"] == "0ee1e97f875a72d957a0eacbafe493410c41b34c"
+            and prior["fully_closed"] and prior["all_graphs_completed"] and not prior["recovery"],
+            "Missing previously completed game")
+    verify_published_votes(data["prior_pk"], prior, prior=True)
+    seen, stats = {"222fddd0", *(g["run"] for g in prior["graphs"])}, []
+    parse = runpy.run_path(str(REFEREE))["parse_vote"]
+    require(tuple(g["version"] for g in data["series"]) == VERSIONS, "Incorrect baseline or release build")
+    hint = data["series"][1]
+    require(hint["tested_commit"] == "5cdd69c7a5472d9722183fabe420182def398c47"
+            and hint["tree"] == "478d16ff9b0c52ed962692f36c162a565ca9b9c2", "Different measured source tree")
+    for group, manifest in zip(data["series"], ATTEMPTS):
+        require([r.get("session", r.get("not_started")) for r in group["tables"]] == manifest,
+                "Missing or substituted deployment")
+        counts = Counter()
+        require([r["attempt"] for r in group["tables"]] == list(range(1, group["attempts"] + 1)),
+                "Missing or repeated deployment")
+        for table in group["tables"]:
+            if table.get("observation") == "no_archived_text_comparison":
+                require(group["version"] == VERSIONS[1] and table["format_hints"] == ["speak", "vote"]
+                        and table["session"] == "7dd580e1" and table["seat"] == 5 and table["session"] not in seen
+                        and table["restored"] is True and table["actions"] == (dict.fromkeys(ACTIONS, 0) | {"speeches": 2, "valid_votes": 2})
+                        and table["ballots"] == [{"round": n, "stage": "regular", "ballot": "我投4号", "target": 4}
+                                                for n in (1, 2)]
+                        and table["sdk_strict"] is None and table["starts"] == 1 and not table["recovery"]
+                        and (table["bcs"], table["phase"]) == ("completed", "FINISHED")
+                        and table["actions"]["valid_votes"] == len(table["ballots"]) == 2
+                        and [g["nodes"] for g in table["graphs"]] == [{"completed": i} for i in (7, 8, 6, 7)],
+                        "Unexpected partial observation")
+                seen.add(table["session"])
+                for g in table["graphs"]:
+                    require(g["run"] not in seen and g["status"] == "completed", "Wrong workflow")
+                    seen.add(g["run"])
+                verify_published_votes(table["attachment"], table, prior=False)
+                counts["terminal_only"] += 1
+                continue
+            if "not_started" in table:
+                require(set(table) == {"not_started", "attempt"}, "Game masked as preflight")
+                counts["not_started"] += 1
+                continue
+            sid = table["session"]
+            require(sid not in seen and re.fullmatch("[a-f0-9]{8}", sid), "Duplicate game")
+            seen.add(sid)
+            if table["bcs"] != "completed" or table["phase"] != "FINISHED":
+                require(not table.get("result") and not table["sdk_strict"], "Unclosed game marked verified")
+                counts["unfinished"] += 1
+                continue
+            fixed = group["version"] != VERSIONS[0]
+            require(table["format_hints"] == (["speak", "vote"] if fixed else []), "Wrong delivery context")
+            if fixed:
+                require(table.get("revealed") and all("sha256" in flow for flow in table["flows"]),
+                        "Missing final-table observation")
+            counts.update(replay(table, seen, parse))
+        stats.append(counts)
+    return stats
+
+
+if __name__ == "__main__":
+    data = json.loads((HERE / "stock-archive.json").read_text(encoding="utf-8"))
+    summary = verify(data)
+    print("222fddd0 (prior build, published counts only)", [r["counts"] for r in data["prior_pk"]["tallies"]])
+    for series, stats in zip(data["series"], summary):
+        print(series["version"][:8], json.dumps(stats, sort_keys=True))

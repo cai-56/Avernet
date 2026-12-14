@@ -43,6 +43,152 @@ class StockReplayTest(unittest.TestCase):
                 verify_spark(data, self.parse_vote)
             obj[key] = previous
 
+    def test_stock_speeches_set_distinguishes_a_text_value_from_a_history_object(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        judge = runpy.run_path(str(REFEREE))
+        line = "清晨赶路时偶尔会想到它。"
+        state = {"session_id": "bcs_grp_test:archive", "phase": "SPEAK_RUNNING", "round": 1,
+                 "words": {"civilian": "钢琴", "undercover": "古筝"},
+                 "seats": [{"seat": 1, "display": "示例", "word": "钢琴", "kind": "bot"}],
+                 "rounds": [{"order": [1], "renders": {"speak": 1}, "speeches": {}}]}
+        with TemporaryDirectory() as temp, patch.dict("os.environ", BOT_DATA_DIR=temp):
+            for value in ({"player": "1号 示例", "text": line}, line):
+                judge["save_state"](state)
+                args = SimpleNamespace(session=state["session_id"], round=1, stage="regular", attempt=1,
+                                       json=json.dumps({"1": value}), flag=[])
+                with redirect_stdout(StringIO()):
+                    judge["cmd_speeches_set"](args)
+                saved = judge["load_state"](args.session)["rounds"][0]["speeches"]["1"]
+                self.assertEqual(saved["raw"], str(value))
+                self.assertEqual(bool(saved["violation"]), isinstance(value, dict))
+
+    def test_archive_replay_binds_same_seat_to_both_ends_and_keeps_failures(self):
+        from evidence.verify_archive import verify
+        data = json.loads((Path(__file__).parent / "evidence/stock-archive.json").read_text(encoding="utf-8"))
+        first, wrapped = data["series"][0]["tables"][:2]
+        totals = verify(data)
+        self.assertGreaterEqual(totals[0]["wrapped"], 6)
+        self.assertFalse(wrapped["sdk_strict"])
+        speech, vote = first["flows"][:2]
+        partial = data["series"][1]["tables"][0]
+        for obj, key, value in ((wrapped, "sdk_strict", True), (first, "recovery", 1), (partial, "seat", 4),
+                                (first["result"], "session_suffix", wrapped["session"]),
+                                (vote, "stage", "pk"), (vote, "counts", {"1": 6}), (vote, "tie", True),
+                                (vote, "order", [2, 4]), (vote, "parents_verified", [True, 2, 3, 4, 5, 6]),
+                                (first, "actions", {}), (data["series"][0], "version", "0" * 40),
+                                (speech, "changed", [False]), (first, "restored", "false"),
+                                (speech["sdk"], "source_violation", -1), (speech["sdk"], "source_violation", True),
+                                (wrapped["flows"][0]["lengths"], "6", [26, 48]), (vote, "eliminated", True),
+                                (vote, "run", speech["run"]), (speech, "completed", 2),
+                                (vote["sdk"], "events", ["accepted", "forced_pk_vote", "final"]),
+                                (speech["lengths"], str(first["seat"]), [13, 46])):
+            previous, obj[key] = obj[key], value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                verify(data)
+            obj[key] = previous
+
+    def test_finished_attachments_reconcile_both_rounds_with_the_known_workflows(self):
+        from evidence.verify_archive import verify
+        data = json.loads((Path(__file__).parent / "evidence/stock-archive.json").read_text(encoding="utf-8"))
+        regular, pk = data["prior_pk"]["tallies"]
+        partial = data["series"][1]["tables"][0]["attachment"]
+        alternative = copy.deepcopy(data)
+        different_pk = alternative["prior_pk"]["tallies"][1]
+        different_pk["votes"]["3"] = 1
+        different_pk["counts"] = {"1": 5, "6": 1}
+        with self.assertRaises(ValueError):
+            verify(alternative)
+        for obj, key, bad in ((regular["votes"], "6", 3), (pk["votes"], "5", 6), (pk["counts"], "1", 3),
+                              (data["prior_pk"], "undercover", 6), (data["prior_pk"], "sha256", "0" * 64),
+                              (partial["tallies"][1]["votes"], "5", 2), (partial, "session", "222fddd0"),
+                              (data["series"][0]["tables"][0]["result"], "published_undercover", 3)):
+            previous, obj[key] = obj[key], bad
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                verify(data)
+            obj[key] = previous
+
+    def test_live_pk_retains_the_second_tie_and_the_unmatched_earlier_speech(self):
+        from evidence.verify_archive import verify
+        data = json.loads((Path(__file__).parent / "evidence/stock-archive.json").read_text(encoding="utf-8"))
+        session = data["series"][1]["tables"][3]
+        self.assertEqual((session["session"], session["seat"], session["sdk_strict"]), ("e2fe1208", 6, False))
+        totals = verify(data)[1]
+        self.assertEqual((totals["natural_pk"], totals["pk_votes"], totals["pk_speeches"]), (1, 1, 0))
+        self.assertEqual((totals["changed"], totals["dropped_outer_bold"]), (1, 1))
+        speech, vote, pk_speech, pk_vote, final_speech, final_vote = session["flows"][4:]
+        self.assertEqual(vote["counts"], {"3": 2, "5": 2})
+        self.assertEqual(pk_vote["counts"], vote["counts"])
+        self.assertEqual(pk_vote["sdk"]["ballot"], "我投3号")
+        for obj, field, value in ((speech, "dropped_outer_bold", [5]), (speech["lengths"], "6", [19, 16]),
+                                  (vote, "tie", False), (pk_speech, "completed", 5), (pk_vote, "eliminated", 3),
+                                  (pk_vote, "original", {**pk_vote["original"], "6": 5}),
+                                  (final_speech, "stage", "pk"), (final_vote, "eliminated", None)):
+            old, obj[field] = obj[field], value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                verify(data)
+            obj[field] = old
+
+    def test_pk_needs_positive_tied_original_votes_and_the_same_counted_leaders(self):
+        from evidence.verify_archive import leaders
+        seats = [1, 2, 3, 4, 5, 6]
+        votes = dict(zip(map(str, seats), [2, 1, 2, 1, 1, 2]))
+        self.assertEqual(leaders(votes, seats, seats, False), ([1, 2], {"1": 3, "2": 3}))
+        self.assertEqual(leaders(dict.fromkeys(votes, "abstain"), seats, seats, False), ([], {}))
+        self.assertEqual(leaders({**votes, "3": 1}, seats, seats, False)[0], [1])
+        for bad in (3, 4, "abstain", True, 0, "1"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                leaders({**votes, "3": bad}, seats, [1, 2], True)
+        with self.assertRaises(ValueError):
+            leaders({"1": 2}, seats, seats, False)
+
+    def test_recount_pk_requires_the_triggering_votes_and_an_actual_elimination(self):
+        from evidence.verify_archive import replay
+        data = json.loads((Path(__file__).parent / "evidence/stock-archive.json").read_text(encoding="utf-8"))
+        trial = data["series"][0]["tables"][0]
+        trial["revealed"] = {"undercover": [2], "max_rounds": 6}
+        trial["result"].update(round=1, winner="civilian", published_undercover=2)
+        speech, vote, second, last = trial["flows"]
+        # Synthetic round. Seats 2 and 4 tie and speak. All six vote again.
+        for old, source in ((second, speech), (last, vote)):
+            clone = copy.deepcopy(source)
+            clone.update(run=old["run"], time=old["time"], stage="pk")
+            clone["sdk"]["delivery"] = clone["sdk"]["delivery"].replace(source["run"], old["run"])
+            old.update(clone)
+        second.update(nodes=["speak_2", "speak_4", "collect"], completed=3,
+                      lengths={"2": [8, 8], "4": [9, 9]}, parents_verified=[2, 4], archive_verified=[2, 4])
+        for row, choices in ((vote, [4, 4, 2, 2, 2, 4]), (last, [2, 4, 2, 2, 2, 2])):
+            counts = {"2": choices.count(2), "4": choices.count(4)}
+            ballots = dict(zip("123456", choices))
+            row.update(counts=counts, original=ballots, counted=ballots, eliminated=2, tie=row is vote,
+                       order=list(range(1, 7)) if row is vote else [2, 4])
+            row["sdk"].update(ballot="我投2号", cited_seat=2)
+        last["sdk"]["events"] = ["accepted", "forced_pk_vote", "final"]
+        del last["sdk"]["cited_seat"]
+
+        def check():
+            return replay(trial, set(), self.parse_vote)
+
+        self.assertEqual(check()["natural_pk"], 1)
+        self.assertEqual(check()["pk_speeches"], 1)
+        self.assertEqual(check()["forced_pk_vote"], 1)
+        for obj, field, value in ((vote, "eliminated", 1), (trial["result"], "winner", "undercover"),
+                                  (trial["revealed"], "undercover", [3]), (second, "completed", 7),
+                                  (last, "order", [2, 3]), (last["sdk"], "ballot", "我弃权"), (last["sdk"], "ballot", "我投4号"),
+                                  (last["sdk"], "events", ["accepted", "fallback_pk_draw", "final"]),
+                                  (trial, "sdk_strict", 5)):
+            original, obj[field] = obj[field], value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                check()
+            obj[field] = original
+        vote.update(args=0, parents_verified=[], archive_verified=[])
+        self.assertEqual(check()["natural_pk"], 0)
+        self.assertEqual(check()["tied_pk"], 1)
+
     def test_regular_workflows_cannot_be_relabelled_as_pk(self):
         from evidence.verify_free_table import stock_ballots
         room = json.loads((Path(__file__).parent / "evidence/spark-delivery.json").read_text(encoding="utf-8"))["sessions"][0]

@@ -65,6 +65,76 @@ class RefereeAuditTest(unittest.TestCase):
                            "source_violation": None, "saved_violation": "超过 25 字"}])
         self.assertNotIn("台灯", json.dumps(answer, ensure_ascii=False))
 
+    def test_reports_exact_history_wrapper_without_exposing_name_or_speech(self):
+        person, source = "示例玩家", "我投5号"
+        wrong = {"raw": str({"player": person, "text": source}), "violation": "超过 25 字"}
+        state = {**self.state, "words": {"civilian": "台灯", "undercover": "蜡烛"},
+                 "seats": [{"seat": 2, "word": "台灯", "display": person}],
+                 "rounds": [{"round": 3, "renders": {"speak": 1}, "speeches": {"2": wrong}}]}
+        event = compiled(stage="regular", attempt=1, node="collect")
+        details = audit(state, [event])["nodes"][0]["changed_speeches"][0]
+        self.assertTrue(details["matches_history_object"])
+        wrong["raw"] = str({"player": "2号 " + person, "text": source})
+        self.assertTrue(audit(state, [event])["nodes"][0]["changed_speeches"][0]["matches_history_object"])
+        wrong["raw"] = source
+        event["data"]["prompt"] = event["data"]["prompt"].replace(source, "**" + source + "**")
+        self.assertTrue(audit(state, [event])["nodes"][0]["changed_speeches"][0]["dropped_outer_bold"])
+        event["data"]["prompt"] = event["data"]["prompt"].replace("**" + source + "**", source)
+        for private in (person, source):
+            self.assertNotIn(private, json.dumps(details, ensure_ascii=False))
+        for fake in ({"player": "其他玩家", "text": source}, {"player": person, "text": source + "。"}):
+            wrong["raw"] = str(fake)
+            self.assertNotIn("matches_history_object", audit(state, [event])["nodes"][0]["changed_speeches"][0])
+
+    def test_consistency_requires_the_actual_tie_candidates_and_revote_backfill(self):
+        seats = [{"seat": n, "kind": "bot", "bot_uuid": f"b-{n}", "word": "台灯"} for n in (2, 5)]
+        game = {**self.state, "seats": seats, "words": {"civilian": "台灯", "undercover": "蜡烛"}}
+        self.stage["votes"]["5"]["raw"] = "我投2号"
+        for s, target in (("2", 5), ("5", 2)):
+            self.stage["votes"][s].update(target=target, note=None, display=f"我投{target}号", violation=None)
+        self.stage.update(order=[2, 5], counts={"2": 1, "5": 1}, tie=True, tallied=True, eliminated=None)
+        regular = game["rounds"][0]
+        regular.update(copy.deepcopy(self.stage))
+        events = [compiled(stage="regular"), compiled()]
+        for e in events:
+            prompt = e["data"]["prompt"]
+            e["data"]["prompt"] = prompt.replace('{"vote":"我投2号"}', '我投2号')
+        first = audit(game, events)
+        self.assertTrue(first["all_rendered_inputs_match"])
+        self.assertTrue(first["all_observed_tallies_match"])
+        self.assertEqual(first["nodes"][0]["vote_outcomes"]["expected_pk"], [2, 5])
+        self.assertEqual(first["nodes"][1]["vote_outcomes"]["expected_pk"], [])
+        for obj, key, bad in ((regular, "eliminated", 2), (regular, "counts", {"2": 2}),
+                              (self.stage, "order", [2, 3]), (self.stage, "tie", False),
+                              (regular["votes"]["2"], "target", None)):
+            value, obj[key] = obj[key], bad
+            self.assertFalse(audit(game, events)["all_observed_tallies_match"])
+            obj[key] = value
+        for key, bad in (("display", "我弃权"), ("note", "弃权"), ("violation", "超过 25 字"), ("raw", "我弃权")):
+            record = self.stage["votes"]["2"]
+            old, record[key] = record[key], bad
+            result = audit(game, events)
+            self.assertFalse(result["all_observed_tallies_match"])
+            self.assertEqual(result["nodes"][1]["vote_outcomes"]["inconsistent_records"], [2])
+            record[key] = old
+        self.assertFalse(audit(game, [])["all_observed_tallies_match"])
+        regular["order"].append(2)
+        self.assertFalse(audit(game, events)["all_observed_tallies_match"])
+        regular["order"].pop()
+        previous = {"round": 1, "order": [2, 5], "eliminated": 2}
+        game["rounds"].insert(0, previous)
+        self.assertTrue(audit(game, events)["nodes"][0]["unexpected_voters"])
+        self.assertFalse(audit(game, events)["all_observed_tallies_match"])
+        previous["eliminated"] = None
+        self.assertTrue(audit(game, events)["all_observed_tallies_match"])
+        game["rounds"].pop(0)
+        self.stage["renders"].clear()
+        self.assertFalse(audit(game, events)["all_observed_tallies_match"])
+        self.stage["renders"]["vote"] = 2
+        del self.stage["votes"]["2"]
+        events[1]["data"]["prompt"] = events[1]["data"]["prompt"].replace("[vote_2]\n我投5号\n\n", "")
+        self.assertFalse(audit(game, events)["all_observed_tallies_match"])
+
     def test_vote_semantics_keep_exact_mismatch_and_restore_historical_eligibility(self):
         words = {"civilian": "手套", "undercover": "围巾"}
         seats = [{"seat": n, "alive": False, "kind": "bot", "bot_uuid": f"bot-{n}", "word": "手套"}
