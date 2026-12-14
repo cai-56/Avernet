@@ -16,7 +16,7 @@ from openai import APIStatusError, AsyncOpenAI
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidHandshake
 
-from bcn import BotConnection, HandshakeError, audit
+from bcn import BotConnection, HandshakeError, RunHistory, audit
 from player import AgentsPlayer, InvalidOutput, parse_task
 
 
@@ -142,12 +142,12 @@ async def run(config: Settings) -> None:
         if config.check_only or config.model_only:
             await check(config, player)
             return
-        terminal_runs: OrderedDict[str, str] = OrderedDict()
+        history: RunHistory = OrderedDict()
         delay = 1
         while True:
             try:
                 async with connect(config.bcn_url, open_timeout=15) as socket:
-                    bot = BotConnection(socket, config.bot_id, player, terminal_runs)
+                    bot = BotConnection(socket, config.bot_id, player, history)
                     await bot.serve(config.bcn_token)
             except HandshakeError as error:
                 if str(error) != "already_connected":

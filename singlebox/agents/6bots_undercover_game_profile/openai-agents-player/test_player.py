@@ -145,6 +145,97 @@ class ProfileTest(unittest.TestCase):
 
 
 class RunTest(unittest.IsolatedAsyncioTestCase):
+    async def test_a_failed_write_cannot_consume_the_next_queued_vote(self):
+        class FailedSocket(Socket):
+            async def send(self, message):
+                if json.loads(message)["type"] == "event":
+                    await super().send(message)
+                    raise ConnectionError
+                await super().send(message)
+
+        async def decide(task, session, audit):
+            return "我投2号"
+
+        history, old = OrderedDict(), FailedSocket()
+        bot = BotConnection(old, BOT, decide, history)
+        await bot.handle(send_task("writing", VOTE))
+        await bot.handle(send_task("waiting", VOTE))
+        await asyncio.gather(*(run.job for run in bot.pending.values()), return_exceptions=True)
+        self.assertEqual([event["runId"] for event in terminals(old)], ["writing"])
+        socket = Socket()
+        peer = BotConnection(socket, BOT, decide, history)
+        await peer.handle(send_task("writing", VOTE))
+        await peer.handle(send_task("waiting", VOTE))
+        await peer.pending["waiting"].job
+        self.assertEqual([event["runId"] for event in terminals(socket)], ["waiting"])
+
+    async def test_abort_refreshes_the_history_of_an_interrupted_run(self):
+        async def decide(task, session, audit):
+            return "我投2号"
+
+        history = OrderedDict()
+        first = BotConnection(Socket(), BOT, decide, history)
+        await first.handle(send_task("original", VOTE))
+        run = first.pending["original"]
+        first.claim(run, "disconnected")
+        run.job.cancel()
+        await asyncio.gather(run.job, return_exceptions=True)
+        history.update((str(i), SESSION) for i in range(1023))
+        socket = Socket()
+        second = BotConnection(socket, BOT, decide, history)
+        await second.handle(abort_task("original"))
+        await second.handle(send_task("next", VOTE))
+        await second.pending["next"].job
+        await second.handle(send_task("original", VOTE))
+        if second.pending:
+            await second.pending["original"].job
+        self.assertEqual(len(history), 1024)
+        self.assertEqual([(x["runId"], x["state"]) for x in terminals(socket)],
+                         [("original", "aborted"), ("next", "final")])
+
+    async def test_disconnect_during_ack_or_final_never_leaves_an_orphan_writer(self):
+        for fail_at in ("ack", "final"):
+            with self.subTest(fail_at=fail_at):
+                await self.disconnect_while_writing(fail_at)
+
+    async def disconnect_while_writing(self, fail_at):
+        history, calls = OrderedDict(), []
+        writing, released = asyncio.Event(), asyncio.Event()
+
+        class Dropped(Socket):
+            async def send(self, message):
+                if fail_at == "ack":
+                    raise ConnectionError
+                if json.loads(message)["type"] == "event":
+                    writing.set()
+                    try:
+                        await asyncio.Future()
+                    finally:
+                        released.set()
+                await super().send(message)
+
+            async def recv(self):
+                if not self.sent:
+                    return json.dumps(send_task("same", VOTE))
+                await writing.wait()
+                raise ConnectionError
+
+        async def decide(task, session, audit):
+            calls.append(task.node)
+            return "我投2号"
+
+        bot = BotConnection(Dropped(), BOT, decide, history)
+        with patch.object(bot, "handshake"), self.assertRaises(ConnectionError):
+            await asyncio.wait_for(bot.serve("fixture"), 2)
+        self.assertEqual(released.is_set(), fail_at == "final")
+        socket = Socket()
+        new = BotConnection(socket, BOT, decide, history)
+        await new.handle(send_task("same", VOTE))
+        if "same" in new.pending:
+            await asyncio.wait_for(new.pending["same"].job, 2)
+        self.assertEqual(calls, ["vote_4"])
+        self.assertEqual(len(terminals(socket)), int(fail_at == "ack"))
+
     async def check_queued_vote(self, scenario, state, content):
         blocked, release, ready, sent = (asyncio.Event() for _ in range(4))
 

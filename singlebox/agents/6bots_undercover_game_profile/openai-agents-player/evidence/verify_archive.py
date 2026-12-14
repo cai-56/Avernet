@@ -307,9 +307,36 @@ def verify(data):
     return stats
 
 
+def verify_continuous(series, history):
+    """Replay both games from the same worker lifetime, apart from the earlier deployments."""
+    require(series["version"] == "404c6e3a49449087b8381ada04fdab3ff20e9fc0"
+            and series["model"] == "Spark-X2.6" and series["stock_referee"] is True
+            and series["human"] == "automated" and type(series["deployments"]) is int
+            and series["deployments"] == 1 and len(series["tables"]) == 2,
+            "Wrong continuous-play setup")
+    seen = {f["run"] for group in history["series"] for table in group["tables"]
+            for f in table.get("flows", table.get("graphs", []))}
+    parse = runpy.run_path(str(REFEREE))["parse_vote"]
+    counts = Counter()
+    last = 0
+    for i, (table, sid) in enumerate(zip(series["tables"], ("13dc6eb6", "4c76ea99")), 1):
+        require(table["session"] == sid and table["attempt"] == i and table["start_ms"] > last
+                and table["format_hints"] == ["speak", "vote"] and table.get("revealed")
+                and all("sha256" in f for f in table["flows"]), "Wrong session or missing handoff")
+        counts.update(replay(table, seen, parse))
+        last = table["flows"][-1]["time"]
+    expected = dict(finished=2, sdk_strict=2, all_verbatim=2, nodes=43, traced=34, handoffs=34,
+                    speeches=3, speech_violations=0, valid_votes=3, natural_pk=0)
+    for name, total in expected.items():
+        require(counts[name] == total, f"Continuous play: unexpected {name}")
+    return counts
+
+
 if __name__ == "__main__":
     data = json.loads((HERE / "stock-archive.json").read_text(encoding="utf-8"))
     summary = verify(data)
     print("222fddd0 (prior build, published counts only)", [r["counts"] for r in data["prior_pk"]["tallies"]])
     for series, stats in zip(data["series"], summary):
         print(series["version"][:8], json.dumps(stats, sort_keys=True))
+    pair = json.loads((HERE / "continuous-games.json").read_text(encoding="utf-8"))
+    print(pair["version"][:8], "continuous", json.dumps(verify_continuous(pair, data), sort_keys=True))

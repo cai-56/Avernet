@@ -4,6 +4,7 @@ import asyncio
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
+from hashlib import sha256
 import json
 import logging
 import time
@@ -68,27 +69,59 @@ class Run:
     game_task: GameTask
     timeout: float
     started: float
+    digest: bytes
+    accepted: bool
     job: asyncio.Task | None = None
     outcome: str | None = None
+
+    @property
+    def node(self) -> str:
+        return self.game_task.node
+
+
+@dataclass(frozen=True)
+class Interrupted:
+    """Keep the original budget and binding without saving words or model drafts."""
+    id: str
+    session: str
+    node: str
+    started: float
+    deadline: float
+    digest: bytes
+    accepted: bool
+
+
+# A session string seals a run once a terminal write has started. Only an
+# interrupted, unwritten run can be resumed by an explicit server redelivery.
+RunHistory = OrderedDict[str, str | Interrupted]
 
 
 class BotConnection:
     def __init__(
-        self, socket: Connection, bot_id: str, decide: Decision, terminal_runs: OrderedDict[str, str],
+        self, socket: Connection, bot_id: str, decide: Decision, history: RunHistory,
     ) -> None:
         self.socket = socket
         self.bot_id = bot_id
         self.decide = decide
         self.pending: dict[str, Run] = {}
-        self.terminal = terminal_runs
+        self.history = history
+        self.writers: set[asyncio.Task] = set()
         self.sending = asyncio.Lock()
+        self.write_failed = asyncio.Event()
 
     async def send(self, frame: dict) -> None:
         async with self.sending:
             await self._send_locked(frame)
 
     async def _send_locked(self, frame: dict) -> None:
-        await self.socket.send(json.dumps(frame, ensure_ascii=False))
+        if self.write_failed.is_set():
+            raise ConnectionError("BCN connection lost")
+        try:
+            await self.socket.send(json.dumps(frame, ensure_ascii=False))
+        except Exception:
+            # A failed writer may release the lock before recv notices the loss.
+            self.write_failed.set()
+            raise
 
     async def handshake(self, token: str) -> None:
         request_id = str(uuid4())
@@ -167,12 +200,15 @@ class BotConnection:
         if not isinstance(run_id, str) or not run_id.strip():
             raise InvalidTask("invalid_run_id")
         prior = self.pending.get(run_id)
-        known_session = prior.session if prior else self.terminal.get(run_id)
-        if known_session is not None:
-            if known_session != session:
-                await self.error(request_id, "SCOPE_MISMATCH", "run belongs to another session")
-            else:
-                await self.response(request_id, {"run_id": run_id})
+        previous = self.history.get(run_id)
+        lost = previous if isinstance(previous, Interrupted) else None
+        known = prior or lost
+        owner = known.session if known else previous
+        if owner is not None and owner != session:
+            await self.error(request_id, "SCOPE_MISMATCH", "run belongs to another session")
+            return
+        if prior or isinstance(previous, str):
+            await self.response(request_id, {"run_id": run_id})
             return
 
         timeout_ms = params.get("timeout_ms")
@@ -181,6 +217,11 @@ class BotConnection:
         if type(timeout_ms) is not int or timeout_ms <= 0:
             raise InvalidTask("invalid_timeout")
         started = time.monotonic()
+        if lost and started >= lost.deadline:
+            self.history[run_id] = session
+            self.history.move_to_end(run_id)
+            await self.error(request_id, "TIMEOUT", "original run expired during disconnect")
+            return
         message = params.get("message")
         if isinstance(message, dict) and "timestamp" in message:
             sent_ms = message["timestamp"]
@@ -195,14 +236,23 @@ class BotConnection:
                 audit("task_rejected", reason="deadline_elapsed", session_id=session, run_id=run_id)
                 await self.error(request_id, "TIMEOUT", "task expired before acceptance")
                 return
-        game_task = parse_task(task_text(params))
+        text = task_text(params)
+        digest = sha256(text.encode("utf-8", "surrogatepass")).digest()
         timeout = timeout_ms / 1000
-        game_task = replace(game_task, deadline=started + timeout)
-        run = Run(run_id, session, game_task, timeout, started)
+        if lost:
+            if digest != lost.digest:
+                raise InvalidTask("redelivery_task_mismatch")
+            timeout = min(timeout, lost.deadline - started)
+        game_task = replace(parse_task(text), deadline=started + timeout)
+        run = Run(run_id, session, game_task, timeout, started, digest, bool(lost and lost.accepted))
+        self.history.pop(run_id, None)
         self.pending[run_id] = run
         await self.response(request_id, {"run_id": run_id})
-        audit("accepted", run_id=run_id, session_id=session, node=game_task.node)
+        audit("resumed" if run.accepted else "accepted", run_id=run_id, session_id=session, node=run.node)
+        run.accepted = True
         run.job = asyncio.create_task(self.respond(run))
+        self.writers.add(run.job)
+        run.job.add_done_callback(self.writers.discard)
         run.job.add_done_callback(self.consume_job)
 
     def claim(self, run: Run, outcome: str) -> bool:
@@ -211,22 +261,32 @@ class BotConnection:
             return False
         del self.pending[run.id]
         run.outcome = outcome
-        self.terminal[run.id] = run.session
-        if len(self.terminal) > 1024:
-            self.terminal.popitem(last=False)
+        if outcome == "disconnected":
+            self.history[run.id] = Interrupted(run.id, run.session, run.node, run.started,
+                                               run.started + run.timeout, run.digest, run.accepted)
+            audit("interrupted", session_id=run.session, run_id=run.id, node=run.node)
+        else:
+            self.history[run.id] = run.session
+        if len(self.history) > 1024:
+            self.history.popitem(last=False)
         return True
 
-    async def _run_event_locked(self, run: Run, state: str, *, decision: dict | None = None, **fields) -> None:
-        await self._send_locked({
-            "type": "event", "event": "chat", "seq": 1,
-            "payload": {
-                "runId": run.id, "sessionId": run.session, "seq": 1,
-                "ts": int(time.time() * 1000), "state": state, **fields,
-            },
-        })
+    async def _run_event_locked(self, run: Run | Interrupted, state: str, *, decision: dict | None = None, **fields) -> None:
+        try:
+            await self._send_locked({
+                "type": "event", "event": "chat", "seq": 1,
+                "payload": {
+                    "runId": run.id, "sessionId": run.session, "seq": 1,
+                    "ts": int(time.time() * 1000), "state": state, **fields,
+                },
+            })
+        except (Exception, asyncio.CancelledError):
+            # The peer may already have received the frame. Never replay this write.
+            audit("delivery_unknown", session_id=run.session, run_id=run.id, node=run.node, state=state)
+            raise
         if decision is not None:
-            audit(**decision, session_id=run.session, run_id=run.id, node=run.game_task.node)
-        audit(state, session_id=run.session, run_id=run.id, node=run.game_task.node,
+            audit(**decision, session_id=run.session, run_id=run.id, node=run.node)
+        audit(state, session_id=run.session, run_id=run.id, node=run.node,
               elapsed_ms=int((time.monotonic() - run.started) * 1000),
               **({"error_code": fields["errorCode"]} if "errorCode" in fields else {}))
 
@@ -234,8 +294,9 @@ class BotConnection:
         run_id, session = params.get("run_id"), params.get("session_key")
         if not all(isinstance(value, str) and value.strip() for value in (run_id, session)):
             raise InvalidTask("abort_requires_run_and_session")
-        run = self.pending.get(run_id)
-        known_session = run.session if run else self.terminal.get(run_id)
+        previous = self.history.get(run_id)
+        run = self.pending.get(run_id) or (previous if isinstance(previous, Interrupted) else None)
+        known_session = run.session if run else previous
         if known_session is None:
             await self.error(request_id, "RUN_NOT_FOUND", "run is unknown")
         elif known_session != session:
@@ -243,9 +304,13 @@ class BotConnection:
         elif run is None:
             await self.response(request_id, {"aborted": False, "aborted_run_ids": []})
         else:
-            self.claim(run, "aborted")
-            if run.job is not None:
-                run.job.cancel()
+            if isinstance(run, Interrupted):
+                self.history[run.id] = run.session
+                self.history.move_to_end(run.id)
+            else:
+                self.claim(run, "aborted")
+                if run.job is not None:
+                    run.job.cancel()
             async with self.sending:
                 await self._run_event_locked(run, "aborted", stopReason="aborted")
             await self.response(request_id, {"aborted": True, "aborted_run_ids": [run_id]})
@@ -258,7 +323,7 @@ class BotConnection:
             decision = {"event": event, **fields}
 
         def run_audit(event: str, **fields) -> None:
-            audit(event, session_id=run.session, run_id=run.id, node=run.game_task.node, **fields)
+            audit(event, session_id=run.session, run_id=run.id, node=run.node, **fields)
 
         def model_audit(event: str, **fields) -> None:
             if run.outcome is not None:
@@ -290,6 +355,9 @@ class BotConnection:
             # The model can finish on time but wait behind another frame. Keep the run
             # abortable until we can check its deadline and start writing without yielding.
             async with self.sending:
+                if self.write_failed.is_set():
+                    self.claim(run, "disconnected")
+                    return
                 if time.monotonic() >= deadline or (unanswered and backup is None):
                     if self.claim(run, "timeout"):
                         await self._run_event_locked(run, "error", errorCode="TIMEOUT",
@@ -318,24 +386,31 @@ class BotConnection:
         if not task.cancelled() and (error := task.exception()) is not None:
             audit("run_delivery_failed", error_type=type(error).__name__)
 
+    async def receive(self) -> None:
+        while not self.write_failed.is_set():
+            message = await self.socket.recv()
+            try:
+                frame = json.loads(message)
+            except (ValueError, UnicodeError):
+                audit("invalid_json_frame")
+                continue
+            await self.handle(frame)
+
     async def serve(self, token: str) -> None:
         await self.handshake(token)
+        receiver = asyncio.create_task(self.receive())
         heartbeat = asyncio.create_task(self.heartbeat())
+        failed = asyncio.create_task(self.write_failed.wait())
         try:
-            while True:
-                message = await self.socket.recv()
-                try:
-                    frame = json.loads(message)
-                except (ValueError, UnicodeError):
-                    audit("invalid_json_frame")
-                    continue
-                await self.handle(frame)
+            done, _ = await asyncio.wait((receiver, heartbeat, failed), return_when=asyncio.FIRST_COMPLETED)
+            for job in done:
+                job.result()
+            raise ConnectionError("BCN connection lost")
         finally:
-            heartbeat.cancel()
-            jobs = [heartbeat]
             for run in list(self.pending.values()):
                 self.claim(run, "disconnected")
-                if run.job is not None:
-                    run.job.cancel()
-                    jobs.append(run.job)
+            # A blocked terminal send has already left pending.
+            jobs = [receiver, heartbeat, failed, *self.writers]
+            for job in jobs:
+                job.cancel()
             await asyncio.gather(*jobs, return_exceptions=True)

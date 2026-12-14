@@ -80,6 +80,65 @@ class WebSocketTest(unittest.IsolatedAsyncioTestCase):
             (run_id, SESSION, "final", "我投2号"),
         )
 
+    async def test_unfinished_vote_can_resume_with_original_deadline(self):
+        await self.interrupt_vote("resume")
+
+    async def test_abort_before_redelivery_prevents_a_second_model_call(self):
+        await self.interrupt_vote("abort")
+
+    async def test_redelivery_cannot_renew_a_lost_deadline(self):
+        await self.interrupt_vote("expired")
+
+    async def interrupt_vote(self, action):
+        deadlines = []
+        started = asyncio.Event()
+        cancelled = asyncio.Event()
+
+        async def decide(task, session, audit):
+            deadlines.append(task.deadline)
+            if len(deadlines) == 1:
+                started.set()
+                try:
+                    await asyncio.Future()
+                except asyncio.CancelledError:
+                    cancelled.set()
+                    return "我投1号"
+            return "我投2号"
+
+        # Use one real reconnect per case. Confirm the old model is cancelled first.
+        await self.start_player(decide)
+        first = await self.connect_player()
+        await self.send_vote(first, action, "first", timeout_ms=30000)
+        await asyncio.wait_for(started.wait(), 2)
+        await first.close()
+        second = await self.connect_player()
+        await asyncio.wait_for(cancelled.wait(), 2)
+        other = "grp:other"
+        await second.send(json.dumps(send_task(action, VOTE, session_key=other, bcs_session_id=other)))
+        self.assertEqual((await self.read_frame(second))["error"]["code"], "SCOPE_MISMATCH")
+        if action == "abort":
+            await second.send(json.dumps(abort_task(action)))
+            self.assertEqual((await self.read_frame(second))["payload"]["state"], "aborted")
+            self.assertTrue((await self.read_frame(second))["payload"]["aborted"])
+            await self.send_vote(second, action, "after-abort")
+        elif action == "expired":
+            with patch("bcn.time", wraps=time) as clock:
+                clock.monotonic.return_value = deadlines[0] + 1
+                await second.send(json.dumps(send_task(action, VOTE)))
+                self.assertEqual((await self.read_frame(second))["error"]["code"], "TIMEOUT")
+                await second.send(json.dumps(abort_task(action)))
+                self.assertFalse((await self.read_frame(second))["payload"]["aborted"])
+        else:
+            await second.send(json.dumps(send_task(action, pk_task())))
+            self.assertFalse((await self.read_frame(second))["ok"])
+            await self.send_vote(second, action, "same", timeout_ms=60000)
+            await self.assert_vote(second, action)
+            self.assertLessEqual(deadlines[1], deadlines[0])
+            await self.send_vote(second, action, "already-final")
+        with self.assertRaises(asyncio.TimeoutError):
+            await asyncio.wait_for(second.recv(), .1)
+        self.assertEqual(len(deadlines), 2 if action == "resume" else 1)
+
     async def test_replayed_run_after_reconnect_does_not_produce_a_vote(self):
         calls = []
 

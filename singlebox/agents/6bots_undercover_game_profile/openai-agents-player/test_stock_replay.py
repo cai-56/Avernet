@@ -92,6 +92,23 @@ class StockReplayTest(unittest.TestCase):
                 verify(data)
             obj[key] = previous
 
+    def test_same_process_must_not_reuse_a_run_or_misattribute_a_ballot(self):
+        from evidence.verify_archive import verify_continuous
+        folder = Path(__file__).parent / "evidence"
+        history = json.loads((folder / "stock-archive.json").read_text(encoding="utf-8"))
+        series = json.loads((folder / "continuous-games.json").read_text(encoding="utf-8"))
+        counts = verify_continuous(series, history)
+        self.assertEqual((counts["finished"], counts["nodes"], counts["handoffs"]), (2, 43, 34))
+        one, two = series["tables"]
+        for obj, key, value in ((series, "deployments", 2), (two, "session", one["session"]),
+                                (two, "start_ms", one["start_ms"]), (two, "sdk_strict", False),
+                                (two["flows"][0], "run", one["flows"][0]["run"]),
+                                (two["flows"][1]["sdk"], "ballot", one["flows"][1]["sdk"]["ballot"])):
+            original, obj[key] = obj[key], value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                verify_continuous(series, history)
+            obj[key] = original
+
     def test_completed_archives_cannot_be_excluded_by_changing_their_status(self):
         from evidence.verify_archive import verify
         data = json.loads((Path(__file__).parent / "evidence/stock-archive.json").read_text(encoding="utf-8"))
