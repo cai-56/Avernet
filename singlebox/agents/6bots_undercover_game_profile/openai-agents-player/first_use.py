@@ -50,12 +50,15 @@ def safe_receipt(data):
 class Trial:
     def __init__(self):
         self.start = time.monotonic_ns()
+        self.wall_start = time.time_ns()
         self.phase = "instructions"
-        self.report = {"operator": "unconfirmed", "help": "unknown", "complete": False, "elapsed_ms": {}}
+        self.report = {"operator": "unconfirmed", "help": "unknown", "complete": False,
+                       "elapsed_ms": {}, "wall_elapsed_ms": {}}
 
     def mark(self, event):
         elapsed = (time.monotonic_ns() - self.start + 999_999) // 1_000_000
         self.report["elapsed_ms"][event] = elapsed
+        self.report["wall_elapsed_ms"][event] = (time.time_ns() - self.wall_start + 999_999) // 1_000_000
         return elapsed
 
     def check_table(self, manifest, port_open, cli, env, group):
@@ -176,8 +179,9 @@ def _guided(practice, runtime, cli, directory):
                                  {"1": "none", "2": "assisted", "3": "unknown"})
         else:
             report["help"] = "automated"
-        on_time = (report["elapsed_ms"]["verified"] <= 1_800_000
-                   and report["receipt"]["timing"]["within_30_minutes"])
+        trial.phase = "timing"
+        elapsed = local_interval(report, report["receipt"]["timing"])
+        on_time = elapsed <= 1_800_000 and report["receipt"]["timing"]["within_30_minutes"]
         completed = dict(report, complete=True, within_30_minutes=on_time)
         review(completed)
         report.update(completed)
@@ -193,8 +197,29 @@ def _guided(practice, runtime, cli, directory):
             output.write("\n")
         pending.replace(path)
         notice(f"本机记录已保存到 {path}。如需反馈，只分享该 JSON，请勿发送终端日志。")
-    notice(f"复查一致。计时至复查完成共 {report['elapsed_ms']['verified'] / 1000:.3f} 秒。")
+    notice(f"复查一致。计时至复查完成共 {elapsed / 1000:.3f} 秒。")
     print(json.dumps(report, ensure_ascii=False))
+
+
+def local_interval(record, timing):
+    """Validate each clock separately. The monotonic clock can pause during VM suspension."""
+    steps = ("input_ready", "first_receipt", "restored", "verified")
+    duration = interval = 0
+    clocks = [record.get("elapsed_ms")]
+    if "wall_elapsed_ms" in record:  # Older exports only measured monotonic time.
+        clocks.append(record["wall_elapsed_ms"])
+    for clock in clocks:
+        if not isinstance(clock, dict) or set(clock) != set(steps):
+            raise ValueError("Missing timing checkpoints")
+        times = [clock[name] for name in steps]
+        if any(type(t) is not int or t < 0 for t in times) or times != sorted(times):
+            raise ValueError("Timing checkpoints out of order")
+        duration = max(duration, times[-1])
+        interval = max(interval, times[1] - times[0])
+    # BCS may truncate the session creation time to the start of a second.
+    if timing["run_completed_at_ms"] - timing["session_created_at_ms"] > interval + 1000:
+        raise ValueError("BCS timing exceeds the local exercise interval")
+    return duration
 
 
 def review(record):
@@ -205,7 +230,7 @@ def review(record):
         phase = record.get("incomplete_at")
         clock = record.get("elapsed_ms")
         if (phase not in ("instructions", "setup", "select_group", "create_session", "install", "preflight",
-                          "handoff", "exercise", "restore", "reread", "feedback")
+                          "handoff", "exercise", "restore", "reread", "feedback", "timing")
                 or not isinstance(clock, dict) or type(clock.get("stopped")) is not int
                 or clock["stopped"] < 0 or "within_30_minutes" in record):
             raise ValueError("Invalid interrupted attempt")
@@ -215,18 +240,8 @@ def review(record):
     if "incomplete_at" in record or record.get("six_ports_open") is not True:
         raise ValueError("Missing initial table check or incomplete exercise")
     receipt = safe_receipt(record.get("receipt"))
-    clock = record.get("elapsed_ms")
-    steps = ("input_ready", "first_receipt", "restored", "verified")
-    if not isinstance(clock, dict) or set(clock) != set(steps):
-        raise ValueError("Missing timing checkpoints")
-    times = [clock[name] for name in steps]
-    if any(type(t) is not int or t < 0 for t in times) or times != sorted(times):
-        raise ValueError("Timing checkpoints out of order")
-    # BCS may truncate the session creation time to the start of a second.
-    timing = receipt["timing"]
-    if timing["run_completed_at_ms"] - timing["session_created_at_ms"] > times[1] - times[0] + 1000:
-        raise ValueError("BCS timing exceeds the local exercise interval")
-    on_time = times[-1] <= 1_800_000 and timing["within_30_minutes"]
+    elapsed = local_interval(record, receipt["timing"])
+    on_time = elapsed <= 1_800_000 and receipt["timing"]["within_30_minutes"]
     if record.get("within_30_minutes") is not on_time:
         raise ValueError("Inconsistent 30-minute result")
     operator, help_used = record.get("operator"), record.get("help")
@@ -243,7 +258,7 @@ def review(record):
         label += {"none": "，无指导", "assisted": "，有指导", "unknown": "，指导情况未知"}[help_used]
     else:
         raise ValueError("Inconsistent operator and help fields")
-    return f"{label}，复查用时 {times[-1] / 1000:.3f} 秒，{'30 分钟内' if on_time else '超时'}"
+    return f"{label}，复查用时 {elapsed / 1000:.3f} 秒，{'30 分钟内' if on_time else '超时'}"
 
 
 def summary(directory):

@@ -155,6 +155,24 @@ class FirstUseTests(unittest.TestCase):
             self.invoke("1\nprivate-group\n1\n")
         self.assertEqual(self.saved()["local_attempt"], 1)
 
+    def test_suspended_clock_keeps_both_local_intervals_and_never_shortens_the_limit(self):
+        receipt = sample()
+        receipt["timing"].update(run_completed_at_ms=4000, elapsed_seconds=3.0)
+        ticks = [0, 1, 1_000, 2_000, 3_000]
+        wall = [0, 1, 3_000, 4_000, 1_800_001]
+        with (patch(f"{__name__}.sample", return_value=receipt),
+              patch.object(first_use.time, "monotonic_ns", side_effect=[t * 1_000_000 for t in ticks]),
+              patch.object(first_use.time, "time_ns", side_effect=[t * 1_000_000 for t in wall])):
+            self.invoke("1\nprivate-group\n1\n")
+        record = self.saved()
+        self.assertEqual(record["elapsed_ms"]["verified"], 3000)
+        self.assertEqual(record["wall_elapsed_ms"]["verified"], 1_800_001)
+        self.assertFalse(record["within_30_minutes"])
+        self.assertIn("超时", first_use.review(record))
+        record["wall_elapsed_ms"]["first_receipt"] = 500
+        with self.assertRaisesRegex(ValueError, "BCS timing"):
+            first_use.review(record)
+
     def test_live_and_offline_clocks_must_agree_before_success(self):
         slow = sample()
         slow["timing"].update(run_completed_at_ms=13000, elapsed_seconds=12)
