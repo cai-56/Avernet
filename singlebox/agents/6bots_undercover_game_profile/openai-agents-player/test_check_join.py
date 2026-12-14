@@ -82,6 +82,12 @@ class HandoffReceiptTest(unittest.TestCase):
                     main()
             self.assertEqual(json.loads(stdout.getvalue())["timing"]["elapsed_seconds"], 2.5)
             self.assertEqual(cli.call_args_list[-1].args[0][-3:], ["session", "get", sid])
+            for bad in ("", "  "):
+                with (self.subTest(run=bad), patch("sys.argv", [bad if arg == rid else arg for arg in args]),
+                      patch("evidence.check_join.subprocess.run") as cli, redirect_stderr(io.StringIO())):
+                    with self.assertRaises(SystemExit):
+                        main()
+                    cli.assert_not_called()
 
     def test_exact_session_assignee_and_sdk_attempt_are_required(self):
         sid, rid, bot = "group:test", "sm-835ecde2-1775-4553-b30a-fb575d6c36ea", "xiaoman"

@@ -114,7 +114,9 @@ def main():
         return json.loads(result.stdout)
 
     run_id = args.run
-    if not run_id:
+    if run_id is not None and not run_id.strip():
+        parser.error("Use the original run ID to recheck the exercise.")
+    if run_id is None:
         result = cli("collaboration", "run", "--session", args.session, "--binding", f"xiaoman={bot}",
                      "--input", json.dumps(INPUT, ensure_ascii=False), str(HERE / "live-bcn.yaml"))
         run_id = result["run"]["run_id"]

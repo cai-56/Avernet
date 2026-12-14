@@ -39,7 +39,7 @@
 谁是卧底 · 6人局（5 Bot + 我）· 卧底1名 · 词语难度 hard · 最多5轮
 ```
 
-协作目标由主持人模型读取，实际轮数取决于主持人交给裁判的配置。一次实桌在协作目标里写了“最多1轮”，裁判仍收到了默认的 6 轮上限。[规则请求与裁判实收值](openai-agents-player/evidence/submission-games.json)
+协作目标由主持人模型读取，实际轮数取决于主持人交给裁判的配置。一次实桌在协作目标里写了“最多1轮”，裁判仍收到了默认的 6 轮上限。[规则请求与裁判实收值](https://github.com/cai-56/Avernet/blob/b14ebe38ed25d6fca3a3925a201754d9a3d9dfe3/singlebox/agents/6bots_undercover_game_profile/openai-agents-player/evidence/submission-games.json)
 
 ## 启动
 
