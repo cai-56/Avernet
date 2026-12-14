@@ -192,9 +192,30 @@ class PlayerReceiptTest(unittest.TestCase):
         run = args[3]
         return {"run": self.runs[run]} if args[-1] == "--graph" else {"node": self.nodes[run]}
 
-    def check(self):
+    def check(self, *, counted_votes=False):
         self.log.write_text("unrelated message\n" + "\n".join(map(json.dumps, self.events)), encoding="utf-8")
-        return player_receipt(self.state, self.seat, self.log, self.cli, self.judge)
+        return player_receipt(self.state, self.seat, self.log, self.cli, self.judge, counted_votes=counted_votes)
+
+    def test_equivalent_ballot_requires_opt_in_and_preserves_the_mismatch(self):
+        regular = self.state["rounds"][0]["votes"]["1"]
+        regular["raw"] = "我投 2 号"
+        with self.assertRaisesRegex(ValueError, "differs"):
+            self.check()
+        votes = self.check(counted_votes=True)["turns"][1:]
+        self.assertEqual([(v["ballot"], v["same_verbatim"]) for v in votes], [("我投2号", False), ("我投3号", True)])
+        for raw in ("我投3号", "我弃权", "我投1号", "没有票", None):
+            regular["raw"] = raw
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                self.check(counted_votes=True)
+
+    def test_counted_vote_option_keeps_speech_and_sdk_format_strict(self):
+        speech, vote, pk = self.nodes.values()
+        for node, text in ((speech, "改写"), (vote, "我投 2 号"), (pk, "我弃权")):
+            original = node["artifact_text"]
+            node["artifact_text"] = text
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                self.check(counted_votes=True)
+            node["artifact_text"] = original
 
     def test_rebuilds_living_seats_and_pk_without_leaking_speech_or_identity(self):
         self.events.append(dict(self.events[0], session_id="another-session"))
