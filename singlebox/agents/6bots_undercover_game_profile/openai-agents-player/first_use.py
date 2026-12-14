@@ -1,5 +1,6 @@
 """Guided, local timing for an existing six-seat Singlebox table."""
 import json
+from pathlib import Path
 import re
 import sys
 import time
@@ -124,3 +125,45 @@ def guided(practice, runtime, cli):
         notice(f"本机记录已保存到 {path}。如需反馈，只分享该 JSON，请勿发送终端日志。")
     notice(f"复查一致。计时至复查完成共 {report['elapsed_ms']['verified'] / 1000:.3f} 秒。")
     print(json.dumps(report, ensure_ascii=False))
+
+
+def review(record):
+    """Recompute timing and classification. A self-report cannot identify its operator."""
+    if not isinstance(record, dict) or type(record.get("complete")) is not bool:
+        raise ValueError("Expected a first-use record")
+    if not record["complete"]:
+        return "未完成"
+    if "incomplete_at" in record or record.get("six_ports_open") is not True:
+        raise ValueError("Missing initial table check or incomplete exercise")
+    receipt = safe_receipt(record.get("receipt"))
+    clock = record.get("elapsed_ms")
+    steps = ("input_ready", "first_receipt", "restored", "verified")
+    if not isinstance(clock, dict) or set(clock) != set(steps):
+        raise ValueError("Missing timing checkpoints")
+    times = [clock[name] for name in steps]
+    if any(type(t) is not int or t < 0 for t in times) or times != sorted(times):
+        raise ValueError("Timing checkpoints out of order")
+    on_time = times[-1] <= 1_800_000 and receipt["timing"]["within_30_minutes"]
+    if record.get("within_30_minutes") is not on_time:
+        raise ValueError("Inconsistent 30-minute result")
+    operator, help_used = record.get("operator"), record.get("help")
+    if operator == "automation" and help_used == "automated":
+        label = "自动化"
+    elif operator in ("first_self_report", "repeat") and help_used in ("none", "assisted", "unknown"):
+        label = "首次操作（自报）" if operator == "first_self_report" else "已读或重试"
+        label += {"none": "，无指导", "assisted": "，有指导", "unknown": "，指导情况未知"}[help_used]
+    else:
+        raise ValueError("Inconsistent operator and help fields")
+    return f"{label}，复查用时 {times[-1] / 1000:.3f} 秒，{'30 分钟内' if on_time else '超时'}"
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description="离线检查本地计时和自报分类。无法核实个人身份或替代 BCS 复查。")
+    parser.add_argument("record", type=Path)
+    args = parser.parse_args()
+    try:
+        print(review(json.loads(args.record.read_text(encoding="utf-8"))))
+    except (OSError, ValueError) as error:
+        parser.error(str(error))

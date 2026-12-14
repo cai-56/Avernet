@@ -80,6 +80,13 @@ class FirstUseTests(unittest.TestCase):
         self.assertEqual(json.loads(self.output.getvalue()), record)
         self.assertEqual(record["operator"], "automation")
         self.assertEqual(record["help"], "automated")
+        self.assertIn("自动化", first_use.review(record))
+        with self.assertRaises(ValueError):
+            first_use.review(dict(record, operator="first_self_report"))
+        with self.assertRaises(ValueError):
+            first_use.review(dict(record, elapsed_ms=dict(record["elapsed_ms"], verified=-1)))
+        with self.assertRaises(ValueError):
+            first_use.review(dict(record, within_30_minutes=False))
         self.assertTrue(record["complete"] and record["within_30_minutes"])
         self.assertEqual(list(record["elapsed_ms"]), ["input_ready", "first_receipt", "restored", "verified"])
 
@@ -91,6 +98,8 @@ class FirstUseTests(unittest.TestCase):
         self.assertEqual((record["operator"], record["help"]), ("first_self_report", "assisted"))
         self.assertTrue(record["receipt"]["timing"]["within_30_minutes"])
         self.assertFalse(record["within_30_minutes"])
+        self.assertIn("有指导", first_use.review(record))
+        self.assertIn("超时", first_use.review(record))
 
     def test_incomplete_feedback_cannot_be_reported_as_independent(self):
         with self.assertRaisesRegex(ValueError, "Input ended"):
@@ -99,6 +108,7 @@ class FirstUseTests(unittest.TestCase):
         self.assertEqual(record["operator"], "repeat")
         self.assertFalse(record["complete"])
         self.assertEqual(record["incomplete_at"], "feedback")
+        self.assertEqual(first_use.review(record), "未完成")
         self.assertNotIn("within_30_minutes", record)
         self.assertEqual(self.output.getvalue(), "")
 
@@ -133,6 +143,7 @@ class FirstUseTests(unittest.TestCase):
         record = self.saved()
         self.assertEqual((record["operator"], record["help"]), ("first_self_report", "none"))
         self.assertTrue(record["within_30_minutes"])
+        self.assertIn("首次操作（自报），无指导", first_use.review(record))
 
     def test_missing_initial_port_does_not_swap_seats(self):
         with self.assertRaises(RuntimeError):
