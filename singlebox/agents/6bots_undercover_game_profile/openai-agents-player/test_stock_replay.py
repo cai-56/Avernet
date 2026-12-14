@@ -6,7 +6,8 @@ import runpy
 import unittest
 
 from evidence.verify_free_table import (
-    REFEREE, verify_direct_check, verify_first_use, verify_owner_use, verify_player_games, verify_spark, verify_stock,
+    REFEREE, verify_deployments, verify_direct_check, verify_first_use, verify_owner_use, verify_player_games,
+    verify_spark, verify_stock,
 )
 
 
@@ -32,6 +33,8 @@ class StockReplayTest(unittest.TestCase):
                                 (second, "live_player_verified", True),
                                 (second["vote_evidence"][0], "referee_display", "我弃权"),
                                 (second["restoration"], "same_identity", False),
+                                (data["sessions"][0]["graphs"][0], "run", last["graphs"][0]["run"]),
+                                (last["worker_sha256"], "bcn.py", "f" * 64),
                                 (last["counted_player_receipt"]["player"]["turns"][-1], "refs", ["E99"]),
                                 (last, "all_six_role_and_word_lines_verified", False),
                                 (second, "recovery", 1)):
@@ -39,6 +42,41 @@ class StockReplayTest(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 verify_spark(data, self.parse_vote)
             obj[key] = previous
+
+    def test_fixed_release_needs_the_original_counted_receipt_for_a_rewritten_vote(self):
+        data = json.loads((Path(__file__).parent / "evidence/spark-delivery.json").read_text(encoding="utf-8"))
+        verify_deployments(data, self.parse_vote)
+        first = data["sessions"][0]
+        self.assertFalse(first["live_player_verified"])
+        self.assertFalse(first["vote_evidence"][0]["same_verbatim"])
+        del first["counted_player_receipt"]
+        with self.assertRaises(ValueError):
+            verify_deployments(data, self.parse_vote)
+
+    def test_published_delivery_cannot_add_vote_evidence_after_final(self):
+        data = json.loads((Path(__file__).parent / "evidence/spark-delivery.json").read_text(encoding="utf-8"))
+        vote = data["sessions"][0]["vote_evidence"][0]
+        vote["delivery"]["events"].append("vote_evidence")
+        with self.assertRaises(ValueError):
+            verify_deployments(data, self.parse_vote)
+
+    def test_unfinished_room_cannot_hide_changes_between_bcs_and_the_archive(self):
+        data = json.loads((Path(__file__).parent / "evidence/spark-delivery.json").read_text(encoding="utf-8"))
+        room = data["sessions"][2]
+        self.assertFalse(room["fully_closed"])
+        speeches = room["sdk_speech_deliveries"]
+        self.assertEqual([(s["sdk_chars"], s["referee_chars"]) for s in speeches], [(13, 46)] * 3)
+        verify_deployments(data, self.parse_vote)
+        speeches[0]["same_raw"] = True
+        with self.assertRaises(ValueError):
+            verify_deployments(data, self.parse_vote)
+
+    def test_multiple_releases_cannot_be_reported_as_one_build(self):
+        data = json.loads((Path(__file__).parent / "evidence/spark-dec14.json").read_text(encoding="utf-8"))
+        last = data["sessions"][-1]
+        data.update(release=last["release"], worker_sha256=last["worker_sha256"])
+        with self.assertRaises(ValueError):
+            verify_spark(data, self.parse_vote)
 
     def test_successful_practice_cannot_replace_a_failed_default_game(self):
         folder = Path(__file__).parent / "evidence"

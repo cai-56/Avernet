@@ -129,32 +129,61 @@ class ProfileTest(unittest.TestCase):
 
 
 class RunTest(unittest.IsolatedAsyncioTestCase):
-    async def test_completed_vote_expires_while_another_frame_is_sending(self):
-        blocked, release, ready = (asyncio.Event() for _ in range(3))
+    async def check_queued_vote(self, scenario, state, content):
+        blocked, release, ready, sent = (asyncio.Event() for _ in range(4))
 
         class SlowSocket(Socket):
             async def send(self, message):
-                if json.loads(message).get("id") == "history":
-                    blocked.set()
-                    await release.wait()
+                frame = json.loads(message)
+                if frame["type"] == "event":
+                    if frame["payload"]["runId"] == "first":
+                        blocked.set()
+                        await release.wait()
+                    else:
+                        sent.set()
                 await super().send(message)
 
-        async def decide(*args):
+        async def decide(task, session, audit):
+            if task.kind == "speech":
+                return "常放在玄关。"
             await blocked.wait()
+            audit("vote_evidence", seat=2, basis="card", refs=["C2"])
             ready.set()
             return "我投2号"
 
         socket = SlowSocket()
         bot = BotConnection(socket, BOT, decide, OrderedDict())
-        await bot.handle(send_task("queued", VOTE, timeout_ms=120))
-        history = asyncio.create_task(bot.handle(request("chat.history", {"session_key": SESSION}, "history")))
-        await asyncio.wait_for(ready.wait(), 2)
-        await asyncio.sleep(0.16)
-        release.set()
-        await asyncio.wait_for(history, 2)
-        await asyncio.sleep(0)
-        self.assertEqual([(p["state"], p.get("errorCode"), p.get("content")) for p in terminals(socket)],
-                         [("error", "TIMEOUT", None)])
+        with self.assertLogs("bcn", level="INFO") as captured:
+            await bot.handle(send_task("first", SPEECH))
+            await bot.handle(send_task("queued", VOTE, timeout_ms=120 if scenario == "expire" else 2000))
+            await asyncio.wait_for(ready.wait(), 2)
+            if scenario == "expire":
+                await asyncio.sleep(0.16)
+            elif scenario == "abort":
+                # Release the previous write on the next loop turn, after chat.abort is received.
+                asyncio.get_running_loop().call_soon(release.set)
+                await bot.handle(abort_task("queued"))
+                self.assertTrue(socket.sent[-1]["payload"]["aborted"])
+            release.set()
+            await asyncio.wait_for(sent.wait(), 2)
+            await bot.handle(send_task("queued", VOTE))
+        first, second = terminals(socket)
+        self.assertEqual((first["runId"], first["state"]), ("first", "final"))
+        self.assertEqual((second["runId"], second["state"], second.get("content")), ("queued", state, content))
+        if scenario == "expire":
+            self.assertEqual(second.get("errorCode"), "TIMEOUT")
+        rows = [json.loads(r.getMessage()) for r in captured.records]
+        self.assertEqual([r["event"] for r in rows if r.get("run_id") == "queued"],
+                         ["accepted", "vote_evidence", "final"] if state == "final" else ["accepted", state])
+
+    async def test_completed_vote_expires_while_another_frame_is_sending(self):
+        await self.check_queued_vote("expire", "error", None)
+
+    async def test_abort_overtakes_an_unsent_vote(self):
+        await self.check_queued_vote("abort", "aborted", None)
+
+    async def test_queued_vote_sent_once_before_deadline(self):
+        await self.check_queued_vote("release", "final", "我投2号")
 
     async def test_scoped_abort_and_late_result(self):
         entered, cancelled, release, late = (asyncio.Event() for _ in range(4))

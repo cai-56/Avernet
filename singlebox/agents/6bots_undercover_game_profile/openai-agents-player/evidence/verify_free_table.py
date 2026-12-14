@@ -88,27 +88,38 @@ def stock_ballots(game, parse_vote):
     return counts
 
 
-def verify_public_speeches(game):
-    """Bind shareable speech text to the recorded SDK delivery and the room's speech workflow."""
+def verify_public_speeches(game, *, check_archive=False):
+    """Check workflow identities even when an unfinished room's text is withheld."""
     graphs = {graph["run"]: graph for graph in game["graphs"]}
     seen = set()
     for delivery in game["sdk_speech_deliveries"]:
-        if "public_speech" not in delivery:
+        if "public_speech" not in delivery and not check_archive:
             continue
-        text = delivery["public_speech"]
         graph = graphs.get(delivery["run"])
         node = delivery["node"]
-        if (not isinstance(text, str) or not text.strip() or len(text) != delivery["sdk_chars"]
-                or hashlib.sha256(text.encode("utf-8")).hexdigest() != delivery["sdk_text_sha256"]):
-            raise ValueError("Published speech differs from the captured SDK artifact")
+        if "public_speech" in delivery:
+            text = delivery["public_speech"]
+            if (not isinstance(text, str) or not text.strip() or len(text) != delivery["sdk_chars"]
+                    or hashlib.sha256(text.encode("utf-8")).hexdigest() != delivery["sdk_text_sha256"]):
+                raise ValueError("Published speech differs from the captured SDK artifact")
         if (not graph or graph["kind"] != "speak" or node != f"speak_{game['seat']}"
                 or node not in graph["node_ids"] or graph["round"] != delivery["round"]
                 or graph["nodes"].get("completed", 0) == 0 or not delivery["sdk_final_matches_bcs_delivery"]
                 or (delivery["run"], node) in seen):
             raise ValueError("Published speech does not match its completed SDK delivery and workflow")
-        if len(text) > 25 and not delivery["source_violation"]:
+        if delivery["sdk_chars"] > 25 and not delivery["source_violation"]:
             raise ValueError("A published speech over 25 characters must record a source violation")
+        if check_archive and delivery["recorded"]:
+            if (delivery["referee_chars"] > 25 and not delivery["recorded_violation"]
+                    or delivery["same_raw"] and (delivery["sdk_chars"] != delivery["referee_chars"]
+                                                 or delivery["source_violation"] != delivery["recorded_violation"])):
+                raise ValueError("The recorded speech length or verdict conflicts with the SDK handoff")
         seen.add((delivery["run"], node))
+    if check_archive:
+        saved = [s for s in game["sdk_speech_deliveries"] if s["recorded"]]
+        if (len(saved) != game["actions"]["speeches"]
+                or sum(s["recorded_violation"] for s in saved) != game["actions"]["speech_violations"]):
+            raise ValueError("The speech archive does not match the recorded totals")
 
 
 def verify_role_admissions(data):
@@ -476,8 +487,8 @@ def verify_player_games(data, parse_vote):
     return totals
 
 
-def verify_spark(data, parse_vote):
-    """Keep preflight failures, real game attempts and a separate guided exercise distinct."""
+def verify_deployments(data, parse_vote):
+    """Reconcile stock attempts, including checks that failed before replacing a seat."""
     games = data["sessions"]
     attempts = data["attempts"]
     rooms = [(a["release"], a["session_suffix"]) for a in attempts if a["stage"] == "game"]
@@ -490,8 +501,34 @@ def verify_spark(data, parse_vote):
             or any("session_suffix" in a or a["error"] != "speech_format" or a["rejected_drafts"] != 2 for a in failed)):
         raise ValueError("A game attempt and a preflight were mixed up")
     completed, totals = verify_stock(data, parse_vote)
+    if "release" in data:
+        if (not re.fullmatch(r"[0-9a-f]{40}", data["release"])
+                or any(a["release"] != data["release"] for a in attempts)
+                or any(g["worker_sha256"] != data["worker_sha256"] for g in games)):
+            raise ValueError("A fixed-build series contains a different player release")
+    runs = [graph["run"] for room in games for graph in room["graphs"]]
+    if len(runs) != len(set(runs)):
+        raise ValueError("A BCS workflow was reused across stock rooms")
+    releases = {}
     for room in games:
-        verify_public_speeches(room)
+        hashes = room["worker_sha256"]
+        if releases.setdefault(room["release"], hashes) != hashes:
+            raise ValueError("One release identified two different players")
+        if "release" in data:
+            for vote in room["vote_evidence"]:
+                delivery = vote.get("delivery", {})
+                prefix = "smnode-" + vote["run"] + "-" + vote["node"] + "-"
+                events = delivery.get("events", [])
+                boundary = [event for event in events if event in {
+                    "accepted", "aborted", "error", "final", "vote_evidence", "forced_pk_vote",
+                    "fallback_pk_draw", "fallback_abstain",
+                }]
+                # This batch records one evidence ballot per delivered vote, including retries.
+                if (not re.fullmatch(re.escape(prefix) + r"[0-9]+", delivery.get("run_id", ""))
+                        or boundary != ["accepted", "vote_evidence", "final"]
+                        or type(delivery.get("elapsed_ms")) is not int or delivery["elapsed_ms"] < 0):
+                    raise ValueError("The SDK trace does not describe one final evidence ballot for this node")
+        verify_public_speeches(room, check_archive=True)
         restored = room["restoration"]
         if (room["starts"] != len(room["human_start_at_ms"]) or room["starts"] > 1 or room["recovery"]
                 or any(t < room["session_created_at_ms"] for t in room["human_start_at_ms"])
@@ -515,6 +552,9 @@ def verify_spark(data, parse_vote):
         if room["live_player_verified"] and not (
                 all(s["same_raw"] for s in speeches) and all(v["same_verbatim"] for v in votes)):
             raise ValueError("A counted ballot cannot prove verbatim delivery")
+        # The original mixed-version series predates counted receipts for some rooms.
+        if "release" in data and not room["live_player_verified"] and "counted_player_receipt" not in room:
+            raise ValueError("The fixed-build series needs a referee receipt for the changed ballot")
         if "counted_player_receipt" in room:
             receipt = dict(room["counted_player_receipt"])
             player = receipt.pop("player")
@@ -527,6 +567,12 @@ def verify_spark(data, parse_vote):
                     or [(t["run"], t["ballot"], t["same_verbatim"], t.get("refs")) for t in turns if "ballot" in t]
                     != [(v["run"], v["artifact"], v["same_verbatim"], v.get("refs")) for v in votes]):
                 raise ValueError("Reparsed votes differ from their game or original SDK attempts")
+    return len(failed), completed, totals
+
+
+def verify_spark(data, parse_vote):
+    failed, completed, totals = verify_deployments(data, parse_vote)
+    games = data["sessions"]
     exercise = data["guided_exercise"]
     record = exercise["saved_record"]
     check = runpy.run_path(str(HERE.parent / "first_use.py"))["review"]
@@ -538,7 +584,7 @@ def verify_spark(data, parse_vote):
             or not (0 < record["elapsed_ms"]["verified"] / 1000 <= exercise["wall_seconds"]
                     <= exercise["through_reread_seconds"])):
         raise ValueError("Unexpected guided exercise record")
-    return len(failed), completed, totals, record["elapsed_ms"]["verified"] / 1000
+    return failed, completed, totals, record["elapsed_ms"]["verified"] / 1000
 
 
 if __name__ == "__main__":
@@ -550,6 +596,33 @@ if __name__ == "__main__":
     args = parser.parse_args()
     parse_vote = runpy.run_path(str(REFEREE))["parse_vote"]
     if args.player_games:
+        series = json.loads((HERE / "spark-delivery.json").read_text(encoding="utf-8"))
+        failed, completed, counts = verify_deployments(series, parse_vote)
+        files = ("main.py", "bcn.py", "player.py", "ballot.py", "requirements.txt", "constraints.txt")
+        local = {name: hashlib.sha256((HERE.parent / name).read_bytes()).hexdigest() for name in files}
+        match = "match" if local == series["worker_sha256"] else "differ (historical run)"
+        strict = sum(room["live_player_verified"] for room in series["sessions"] if room["fully_closed"])
+        votes = [v for room in series["sessions"] if room["fully_closed"] for v in room["vote_evidence"]]
+        all_votes = [v["delivery"] for room in series["sessions"] for v in room["vote_evidence"]]
+        retries = sum("vote_reasoning_retry" in v["events"] for v in all_votes)
+        print(f"Stock {series['release'][:8]}: {len(series['attempts'])} deployments, {failed} preflight failures, "
+              f"{len(completed)}/{len(series['sessions'])} rooms finished. SDK file hashes {match}.")
+        print(f"Finished rooms: {counts['completed_nodes']} nodes, {counts['valid_votes']} valid votes, "
+              f"{counts['abstentions']} abstentions, {counts['speeches']} speeches, "
+              f"{counts['speech_violations']} violations, {counts['recovery_messages']} interventions. "
+              f"Verbatim ballots: {sum(v['same_verbatim'] for v in votes)}/{len(votes)}. "
+              f"Strict player receipts: {strict}/{len(completed)}.")
+        print(f"All rooms: reasoning retries on {retries}/{len(all_votes)} delivered votes. "
+              f"Delivery elapsed ms: {[v['elapsed_ms'] for v in all_votes]}.")
+        speeches = [s for g in series["sessions"] for s in g["sdk_speech_deliveries"] if s["recorded"]]
+        print(f"All rooms: {len(speeches)} archived speeches. Violations on SDK deliveries: "
+              f"{sum(s['source_violation'] for s in speeches)}. Violations in referee archive: "
+              f"{sum(s['recorded_violation'] for s in speeches)}.")
+        for game in series["sessions"]:
+            for line in game["sdk_speech_deliveries"]:
+                if line["recorded"] and not line["same_raw"]:
+                    print(f"Changed before archival: {game['session_suffix']} {line['run']} {line['node']}, "
+                          f"{line['sdk_chars']} -> {line['referee_chars']} characters.")
         spark = json.loads((HERE / "spark-dec14.json").read_text(encoding="utf-8"))
         failed, completed, counts, elapsed = verify_spark(spark, parse_vote)
         print(f"Spark X2.6 stock referee: {len(spark['attempts'])} deployments, {failed} blocked before handoff, "

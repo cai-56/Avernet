@@ -30,17 +30,21 @@ bash "$example/join_table.sh" --play
 
 ## 复核实测结果
 
-在仓库根目录运行下面两条命令。只需要 Python 3.10 或更新版本及仓库自带的原裁判，无需联网或模型密钥。
+在仓库根目录运行以下命令。只需 Python 3.10+ 标准库和仓库自带的原裁判。第一条测试命令在本机制造发送拥塞、取消和重投。后两条用原裁判复判已结束的对局，另列未完成的尝试。整个过程无需模型密钥或网络。
 
 ```bash
 example=singlebox/agents/6bots_undercover_game_profile/openai-agents-player
+(cd "$example" && python3 -S -m unittest test_player.RunTest test_player.RulesTest test_stock_replay test_check_result.PlayerReceiptTest)
 python3 "$example/evidence/verify_free_table.py" --player-games
 python3 "$example/evidence/verify_free_table.py" --stock-referee
 ```
 
+评审接入逻辑时，先看 [main.py](main.py) 的身份恢复、[bcn.py](bcn.py) 的任务交付和 [player.py](player.py) 的输出校验。引文投票在 [ballot.py](ballot.py)。[可选本机主持配置](#用本地模型选择主持动作)不参与默认换席。[故障复现与适用范围](VALIDATION.zh-CN.md#发送拥塞与隔离复测)包含旧版对照和完整 SDK 测试命令。
+
 | 验收项 | 实测范围与结果 | 复核入口 |
 | --- | --- | --- |
-| 12 月 14 日原版主持 | Spark X2.6，6 次部署中 2 次在换席前因自检失败退出。已开局 4 桌，结算 3 桌。结算桌共 58 个完成节点。小满 4 次发言，裁判记录 0 次违规，4 张有效票、0 张弃权票、0 张无效票，救场 0 次 | [逐桌结果和差异](VALIDATION.zh-CN.md#12-月-14-日原版主持实测) · [导出记录](evidence/spark-dec14.json) |
+| 同一版本的原版六席 | 同一玩家版本 `b5d95f28`，4 次部署，4 桌开局，3 桌结算。结算桌共 45 个完成节点。小满发言 3 次，原裁判记录 0 次违规。有效票 3 张，明确弃权 0 张，无效票 0 张，救场 0 次。票面逐字一致 1/3，整桌严格复核通过 1/3。 全部开局共 6 次发言、3 次违规、6 张有效票、0 张明确弃权、0 张无效票、0 次救场。 3 次违规均来自同一张未结算桌，三次交付原文均通过原裁判检查，存档文字有变化。 | [实测边界](VALIDATION.zh-CN.md#同一版本的原版六席复验) · [逐桌记录](evidence/spark-delivery.json) |
+| 12 月 14 日此前多版 | Spark X2.6，6 次部署中 2 次在换席前因自检失败退出。已开局 4 桌，结算 3 桌。结算桌共 58 个完成节点。小满 4 次发言，裁判记录 0 次违规，4 张有效票、0 张弃权票、0 张无效票，救场 0 次 | [逐桌结果和差异](VALIDATION.zh-CN.md#12-月-14-日原版主持实测) · [导出记录](evidence/spark-dec14.json) |
 | 历史原版主持直连 | 历史版 `0ee1e97f` 免救场结算 3/7，12 月 7 日另一组 1/3。随后三组预登记各 0/3，含一桌采集中断。12 月 13 日补测 0/1，未派发首轮 | [本次直连](evidence/direct-dec13.json) · [预登记](VALIDATION.zh-CN.md#同一发布版的原版主持复验) · [历史七桌](evidence/grounded-games.json) |
 | 12 月 13 日可选模型主持 | 同一安装连续 3/3 结算，零救场。6 张引文票全部有效，6 次发言零违规。真人席由程序模拟 | [三桌原始回执摘录](evidence/player-games.json) · [逐桌复核](VALIDATION.zh-CN.md#三桌逐票复核) |
 | 超时与取消 | 回环 WebSocket 覆盖取消、迟到、重投。另以真实 BCS 节点测试模型超时、坏稿、仅一名候选等 6 种情况 | [协议测试](test_bcn_websocket.py) · [故障对照](VALIDATION.zh-CN.md#限时投票故障对照) |
@@ -201,6 +205,16 @@ python3 "$example/evidence/check_result.py" --session "$game_session" --runtime 
 
 如果桌上迟迟没有下一轮，可以在工作台复制那一轮的协作运行 ID，在上述命令末尾加 `--workflow <运行ID>`。回执会同时列出整桌阶段、这次运行已完成的节点数，以及仍在等待或已失败的节点。若 BCS 明确报告超时，也会列出毫秒数。例如一桌停在 PK 前，六席都交了发言，`collect` 在 600,000 毫秒后超时，而同桌随后提交的投票运行已完成 8/8。查询只读取状态，输出保留席位节点编号，词牌、发言和票面均留在牌桌内。[实桌回执](evidence/stock-acceptance.json)
 
+**还没结算也能检查发言。** 如果某轮发言工作流已经完成，同时指定小满日志和那个发言运行 ID，可核对这次 SDK 交付与对应轮次的裁判存档。下面的命令只读，不发送催促消息。
+
+```bash
+read -r -p '已完成的发言工作流 ID ' speech_run
+python3 "$example/evidence/check_result.py" --session "$game_session" --runtime "$runtime" \
+  --workflow "$speech_run" --player-log "$runtime/undercover-openai-agents/xiaoman.log"
+```
+
+对局未结束时，退出码仍为 1。若有可核对的本席发言，`workflow.speech` 给出节点、两端字数、是否逐字一致和两边各自的违规标记。对照 `source_violation` 和 `recorded_violation` 可区分 SDK 交付时已违规和存档变化后才违规。没有可比发言时不输出这一项。此处不返回正文、票面或牌词。它不能确定文本变化的原因，也不能替代完整的终局核验。
+
 ### 恢复原版小满
 
 关闭练习前，在运行 Python 小满的第一个终端按 Ctrl+C，等进程退出，再启动原 OpenClaw 小满并查看六席状态。
@@ -238,6 +252,9 @@ export OPENAI_MODEL="${OPENCLAW_OPENAI_MODEL_ID:?请载入当前网关的 Chat C
 ```
 
 发言首稿和单回合的一两个席位对照使用 512 个输出 token 上限。Responses 将推理计入输出预算。如果服务明确报告发言首稿耗尽 token，且节点剩余时间超过首稿耗时再加一秒，小满用 1536 个 token 的上限再试一次，交付前仍按主持人的 25 字规则校验。多席位或跨回合的引文投票也给到 1536 个。Chat Completions 路线使用 512 个。当 Chat Completions 模型为 `Spark-X2.5-4B`、`Spark-X2.6` 或 `Spark-X2.6-Preview` 时，小满在写发言、改稿和写遗言时使用 `reasoning_effort=none`，把预算留给上桌的句子。投票首稿保留模型自身的思考。若这些型号在 512 个输出 token 内耗尽预算，SDK 报告截断，小满在原有的改票机会中关闭思考，再按同一组公开引文选票。限时 PK 有可用引文时，首个请求最多使用剩余时间的一半。如果到时模型还没返回，小满取消这次等待，用剩下的时间向模型再要一张有引文依据的票。对限时 PK，若模型连续两稿都把两席的引文排序写成无法解析的格式，且还有一次请求的时间，小满让模型直接从这两席的公开原话中选一个引文编号，再核验对应席位。其他支持此参数的模型可设置 `OPENAI_SPEECH_REASONING=none`，要让所有发言也沿用模型设置可选 `provider`。命令行等价参数为 `--speech-reasoning`。投票可独立选择 `--vote-reasoning none`，默认沿用已有策略。模型用单个 Markdown 代码块包装私下的引文 JSON 时，会先去掉外层围栏，再核对引文与候选席位，最后只向 BCN 提交票面。
+
+<details>
+<summary>可选部署 · 本机 Ollama、多席共用额度与主持配置</summary>
 
 ### 使用本机 Ollama
 
@@ -394,6 +411,8 @@ session_file="$runtime/profiles/undercover-player-xiaoman/.bcs/session.json"
 ```
 
 Spark 配置的四名原版玩家走 `/players/v1`，已有思考设置的请求按原设置执行，其余请求补上 `reasoning_effort=none`。Python 小满走普通 `/v1`，自行选择各回合的推理设置。自检通过且小满显示 `connected` 后即可在工作台开局。停桌时退出 Python 进程，对 `referee-only`、`before-xiaoman`、`after-xiaoman` 分别执行 `stop bots`。切回原版主持人自主选工具时，先停止这三组 Bot 和 Python 玩家，再按原牌桌的服务配置重新启动六席，最后按「启动」交接小满。
+
+</details>
 
 ## 接入笔记
 

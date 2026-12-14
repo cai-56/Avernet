@@ -86,7 +86,7 @@ def assigned_turns(state, seat):
     return expected
 
 
-def player_deliveries(log, session, seat):
+def player_deliveries(log, session, seat, *, speech_run=None):
     decisions = {"vote_evidence", "forced_pk_vote", "fallback_pk_draw", "fallback_abstain"}
     deliveries = {}
     with log.open(encoding="utf-8") as stream:
@@ -99,6 +99,10 @@ def player_deliveries(log, session, seat):
                 continue
             if row.get("node") not in (f"speak_{seat}", f"vote_{seat}"):
                 continue
+            if speech_run is not None:
+                prefix = f"smnode-{speech_run}-speak_{seat}-"
+                if row["node"] != f"speak_{seat}" or not str(row.get("run_id")).startswith(prefix):
+                    continue
             if row.get("event") in decisions | {"accepted", "final", "aborted", "error"}:
                 deliveries.setdefault((row["run_id"], row["node"]), []).append(row)
     for (delivery, name), events in deliveries.items():
@@ -136,27 +140,67 @@ def vote_source(action, game, choices, target, pk):
     return {"decision": kind, "basis": action["basis"], "refs": refs}
 
 
-def player_receipt(state, bot, log, cli, judge, *, counted_votes=False):
-    """Reconcile every assigned speech and vote, including PK, after the public reveal."""
+def player_identity(profile):
+    identity = profile.parent / "undercover-player-xiaoman/.bcs/session.json"
+    return json.loads(identity.read_text(encoding="utf-8"))["bot_uuid"]
+
+
+def player_seat(state, bot):
     seats = [s["seat"] for s in state["seats"] if s.get("kind") == "bot" and s.get("bot_uuid") == bot]
     if not bot or len(seats) != 1:
         raise ValueError("The local Xiaoman identity must occupy exactly one seat")
-    seat = seats[0]
+    return seats[0]
+
+
+def verified_delivery(state, bot, cli, run_id, name, delivery, attempt):
+    query = ("collaboration", "query", "--run", run_id)
+    graph = cli(*query, "--graph")
+    run = graph["run"]
+    game = run["input"]
+    node = cli(*query, "--node", name)["node"]
+    if (not isinstance(game, dict)
+            or (run["run_id"], run["session_id"], run["created_by"], run["status"], game.get("game")) !=
+            (run_id, state["session_id"], state["referee_uuid"], "completed", "谁是卧底")
+            or (node["run_id"], node["node_id"], node["assignee_bot_id"], node["status"],
+                node["delivery_request_id"], node["attempt"]) !=
+            (run_id, name, bot, "completed", delivery, attempt)):
+        raise ValueError("BCS session, referee, player or exact delivery does not match the SDK log")
+    if not isinstance(node.get("artifact_text"), str) or not node["artifact_text"].strip():
+        raise ValueError("No text artifact for this completed player delivery")
+    return game, node["artifact_text"].strip()
+
+
+def speech_handoff(state, bot, log, cli, run):
+    """Report lengths and rule outcomes for a completed speech run, never any text or ballot."""
+    seat = player_seat(state, bot)
+    entries = list(player_deliveries(log, state["session_id"], seat, speech_run=run))
+    if not entries:
+        return None
+    if len(entries) != 1:
+        raise ValueError("Expected one speech delivery for this workflow")
+    run_id, name, delivery, attempt, _ = entries[0]
+    game, raw = verified_delivery(state, bot, cli, run_id, name, delivery, attempt)
+    rounds = [r for r in state["rounds"] if r["round"] == game["round"]]
+    if len(rounds) != 1:
+        raise ValueError("No unique referee round for this workflow")
+    stage = rounds[0].get("pk") if "本次是 PK" in game["rule"] else rounds[0]
+    saved = (stage or {}).get("speeches", {}).get(str(seat))
+    if not saved:
+        return None
+    judge = runpy.run_path(str(REFEREE))
+    _, violation = judge["check_text"](state, seat, raw, judge["SPEECH_MAX_CHARS"])
+    return {"node": name, "sdk_chars": len(raw), "referee_chars": len(saved["raw"]),
+            "same_raw": raw == saved["raw"], "source_violation": bool(violation),
+            "recorded_violation": bool(saved["violation"])}
+
+
+def player_receipt(state, bot, log, cli, judge, *, counted_votes=False):
+    """Reconcile every assigned speech and vote, including PK, after the public reveal."""
+    seat = player_seat(state, bot)
     expected = assigned_turns(state, seat)
     turns = []
     for run_id, name, delivery, attempt, action in player_deliveries(log, state["session_id"], seat):
-        query = ("collaboration", "query", "--run", run_id)
-        graph = cli(*query, "--graph")
-        run = graph["run"]
-        game = run["input"]
-        node = cli(*query, "--node", name)["node"]
-        if (not isinstance(game, dict)
-                or (run["run_id"], run["session_id"], run["created_by"], run["status"], game.get("game")) !=
-                (run_id, state["session_id"], state["referee_uuid"], "completed", "谁是卧底")
-                or (node["run_id"], node["node_id"], node["assignee_bot_id"], node["status"],
-                    node["delivery_request_id"], node["attempt"]) !=
-                (run_id, name, bot, "completed", delivery, attempt)):
-            raise ValueError("BCS session, referee, player or exact delivery does not match the SDK log")
+        game, raw = verified_delivery(state, bot, cli, run_id, name, delivery, attempt)
         voting = name.startswith("vote_")
         pk = game.get("phase") == "PK 投票" if voting else "本次是 PK" in game["rule"]
         label = "pk" if pk else "regular"
@@ -164,8 +208,7 @@ def player_receipt(state, bot, log, cli, judge, *, counted_votes=False):
         if not entry:
             raise ValueError("Unexpected or repeated SDK turn")
         living, speakers, saved = entry
-        raw = node["artifact_text"].strip() if isinstance(node["artifact_text"], str) else ""
-        if not raw or (raw != saved["raw"] and not (voting and counted_votes)):
+        if raw != saved["raw"] and not (voting and counted_votes):
             raise ValueError("BCS player artifact differs from the referee record")
         turn = {"run": run_id, "round": game["round"], "stage": label, "node": name}
         if voting:
@@ -225,6 +268,10 @@ def check_result(session, profile, cli, *, include_summary=False, workflow=None,
         raise ValueError("The saved game belongs to a different session or referee")
     receipt.update(referee_phase=state["phase"], round=state["round"])
     if state["phase"] != "FINISHED" or details["status"] != "completed":
+        if workflow and player_log is not None and receipt["workflow"]["status"] == "completed":
+            speech = speech_handoff(state, player_identity(profile), player_log, cli, workflow)
+            if speech is not None:
+                receipt["workflow"]["speech"] = speech
         return {**receipt, "status": "waiting_for_both_terminals"}
     if not state.get("revealed_at") or not state.get("result_file_id"):
         return {**receipt, "status": "missing_reveal_or_result_file"}
@@ -259,8 +306,7 @@ def check_result(session, profile, cli, *, include_summary=False, workflow=None,
     receipt.update(status="verified", result_verified=True, winner=expected["winner"],
                    result_sha256=hashlib.sha256(raw).hexdigest())
     if player_log is not None:
-        identity = profile.parent / "undercover-player-xiaoman/.bcs/session.json"
-        bot = json.loads(identity.read_text(encoding="utf-8"))["bot_uuid"]
+        bot = player_identity(profile)
         receipt["player"] = player_receipt(state, bot, player_log, cli, judge, counted_votes=counted_votes)
         if counted_votes:
             receipt["player"]["vote_check"] = "same_referee_decision"
@@ -278,7 +324,7 @@ def main():
     parser.add_argument("--cli", default="bcs-cli", help="Path to the original bcs-cli")
     parser.add_argument("--show-summary", action="store_true", help="Print the verified public reveal and ballot history")
     parser.add_argument("--workflow", metavar="RUN", help="Show live node status for a speech or vote workflow on this table")
-    parser.add_argument("--player-log", type=Path, help="After settlement, reconcile SDK log, BCS nodes and referee entries")
+    parser.add_argument("--player-log", type=Path, help="Check a completed speech workflow or all turns after settlement")
     parser.add_argument("--counted-votes", action="store_true",
                         help="Reparse both ballot texts with the stock judge and report exact matches separately")
     args = parser.parse_args()

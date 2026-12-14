@@ -196,6 +196,45 @@ class PlayerReceiptTest(unittest.TestCase):
         self.log.write_text("unrelated message\n" + "\n".join(map(json.dumps, self.events)), encoding="utf-8")
         return player_receipt(self.state, self.seat, self.log, self.cli, self.judge, counted_votes=counted_votes)
 
+    def test_unfinished_table_can_locate_a_changed_speech_without_publishing_it(self):
+        run = next(iter(self.runs))
+        profile = self.log.parent / "undercover-referee"
+        for folder, bot in ((profile, "manager"), (profile.parent / "undercover-player-xiaoman", self.seat)):
+            (folder / ".bcs").mkdir(parents=True)
+            (folder / ".bcs/session.json").write_text(json.dumps({"bot_uuid": bot}))
+        statefile = profile / "undercover-game/table_deadbeef.json"
+        statefile.parent.mkdir()
+        self.state.update(phase="AWAIT_NEXT_ROUND", round=1)
+        self.state["rounds"][0]["speeches"]["1"] = {"raw": "长" * 46, "violation": "超过 25 字"}
+        statefile.write_text(json.dumps(self.state))
+        self.log.write_text("\n".join(map(json.dumps, self.events)))
+
+        def cli(*args):
+            if args[0] == "session":
+                return {"session_id": self.sid, "status": "running", "participants": [
+                    {"role": "manager", "actor_kind": "bot", "bot_uuid": "manager"}]}
+            if args[-1] == "--graph":
+                return {"run": self.runs[run], "nodes": [self.nodes[run]]}
+            return self.cli(*args)
+
+        def check():
+            return check_result(self.sid, profile, cli, workflow=run, player_log=self.log, include_summary=True)
+
+        result = check()
+        self.assertFalse(result["result_verified"])
+        self.assertEqual(result["workflow"].get("speech"), {
+            "node": "speak_1", "sdk_chars": 4, "referee_chars": 46, "same_raw": False,
+            "source_violation": False, "recorded_violation": True})
+        for secret in ("词甲", "一条发言", "长" * 46, "我投2号", "public_summary"):
+            self.assertNotIn(secret, json.dumps(result, ensure_ascii=False))
+        self.nodes[run]["assignee_bot_id"] = "other"
+        with self.assertRaises(ValueError):
+            check()
+        self.nodes[run]["assignee_bot_id"] = self.seat
+        self.nodes[run]["artifact_text"] = None
+        with self.assertRaises(ValueError):
+            check()
+
     def test_equivalent_ballot_requires_opt_in_and_preserves_the_mismatch(self):
         regular = self.state["rounds"][0]["votes"]["1"]
         regular["raw"] = "我投 2 号"
