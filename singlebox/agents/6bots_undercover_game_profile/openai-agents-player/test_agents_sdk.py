@@ -159,14 +159,17 @@ class AgentsSDKTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_short_chat_speech_reserves_the_budget_for_visible_words(self):
         for model, mode, expected in [("Spark-X2.5-4B", "auto", "none"), ("Spark-X2.5-4B", "provider", None),
+                                      ("Spark-X2.6", "auto", "none"), ("Spark-X2.6-Preview", "auto", "none"),
+                                      ("spark-x2.6", "provider", None), ("Spark-X2.6-other", "auto", None),
                                       ("fixture", "auto", None), ("fixture", "none", "none")]:
             with self.subTest(model=model, mode=mode):
                 requests = []
+                tuned = model.casefold() in {"spark-x2.5-4b", "spark-x2.6", "spark-x2.6-preview"}
                 def respond(request):
                     body = json.loads(request.content)
                     requests.append(body)
                     text = "放在抽屉里，停电时会去找。" if len(requests) == 1 else "我投2号"
-                    cut = model == "Spark-X2.5-4B" and mode == "auto" and len(requests) == 1 and not body.get("reasoning_effort")
+                    cut = tuned and mode == "auto" and len(requests) == 1 and not body.get("reasoning_effort")
                     return httpx2.Response(200, json={
                         "id": "chat-speech", "object": "chat.completion", "created": 1, "model": model,
                         "choices": [{"index": 0, "finish_reason": "length" if cut else "stop",
@@ -180,7 +183,7 @@ class AgentsSDKTest(unittest.IsolatedAsyncioTestCase):
                     vote = parse_task(VOTE.replace("第 1 轮投票", "第 1 轮 PK 投票"))
                     self.assertEqual(await player(vote, SESSION, lambda *_args, **_fields: None), "我投2号")
                 self.assertEqual([r.get("reasoning_effort") for r in requests], [expected, None])
-                self.assertEqual("这一句会直接给同桌看" in requests[0]["messages"][-1]["content"], model == "Spark-X2.5-4B")
+                self.assertEqual("这一句会直接给同桌看" in requests[0]["messages"][-1]["content"], tuned)
                 self.assertNotIn("这一句会直接给同桌看", requests[1]["messages"][-1]["content"])
                 self.assertEqual(requests[0].get("max_tokens", requests[0].get("max_completion_tokens")), 512)
 
@@ -264,6 +267,8 @@ class AgentsSDKTest(unittest.IsolatedAsyncioTestCase):
         history = {"history": [{"round": 1, "speeches": [{"seat": 2, "text": "路边停电时会用到。"}]}]}
         task = parse_task(VOTE.replace('{"round": 1}', json.dumps(history, ensure_ascii=False)))
         for model, first, expected in [("Spark-X2.5-4B", "length", "none"),
+                                       ("Spark-X2.6", "length", "none"),
+                                       ("Spark-X2.6-Preview", "length", "none"),
                                        ("Spark-X2.5-4B", "invalid", None),
                                        ("other", "length", None)]:
             with self.subTest(model=model, first=first):

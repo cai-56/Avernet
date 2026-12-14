@@ -51,7 +51,7 @@ def settings() -> Settings:
     checks.add_argument("--check-model", action="store_true", help="Check speech and PK voting before replacing the live Bot")
     modes = ("auto", "provider", "none")
     parser.add_argument("--speech-reasoning", choices=modes, default=os.environ.get("OPENAI_SPEECH_REASONING", "auto"),
-                        help="Reasoning for short Chat Completions speeches and eulogies (auto tunes Spark-X2.5-4B)")
+                        help="Reasoning for short Chat Completions speeches and eulogies (auto tunes Spark-X2.5-4B and X2.6)")
     parser.add_argument("--vote-reasoning", choices=("auto", "none"), default=os.environ.get("OPENAI_VOTE_REASONING", "auto"),
                         help="Use none on compatible Chat Completions models to keep the ballot budget for visible JSON")
     args = parser.parse_args()

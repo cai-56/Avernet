@@ -353,7 +353,9 @@ class AgentsPlayer:
         self.direct_votes = model_api == "chat-completions" and vote_reasoning == "none"
         self.speaker = self.agent
         # Spark can spend the full 512-token budget before producing visible text.
-        self.spark_chat = model_api == "chat-completions" and model.casefold() == "spark-x2.5-4b"
+        self.spark_chat = model_api == "chat-completions" and model.casefold() in {
+            "spark-x2.5-4b", "spark-x2.6", "spark-x2.6-preview",
+        }
         direct_speech = speech_reasoning == "none" or (speech_reasoning == "auto" and self.spark_chat)
         if model_api == "chat-completions" and direct_speech:
             self.speaker = without_chat_reasoning(self.agent)
