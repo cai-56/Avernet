@@ -71,17 +71,19 @@ test -f "$mixed/xiaoman-only/bots.json" &&
 
 ## 复核实测结果
 
-仓库内原裁判和 Python 3.10+ 标准库即可离线复算，无需 SDK、模型或凭据。在 Linux、macOS 或 WSL 的仓库根目录运行以下命令。Windows 原生 Python 可运行前两条复算，换席测试需要 POSIX 文件锁。
+仓库内原裁判和 Python 3.10+ 标准库即可离线复算，无需 SDK、模型或凭据。在 Linux、macOS 或 WSL 的仓库根目录运行以下命令。Windows 原生 Python 可运行前三条复算，换席测试需要 POSIX 文件锁。
 
 ```bash
 example=singlebox/agents/6bots_undercover_game_profile/openai-agents-player
 python3 -B -S "$example/evidence/verify_archive.py"
 python3 -B -S "$example/evidence/verify_recovery.py"
+python3 -B -S "$example/evidence/replay_ballots.py" --verify
 (cd "$example" && python3 -B -S -m unittest test_stock_replay test_check_result test_check_join test_first_use test_spectator)
 ```
 
 | 实测批次 | 逐字核对和裁判结果 |
 | --- | --- |
+| [入选投票策略 `0063a2f3`](VALIDATION.zh-CN.md#新版默认桌) | 三局 71 个完成节点，56/56 条原文一致。小满 4 次发言无违规，5 票均有效，无模型重试。第二桌双人 PK 复投 3 比 3。小满以平民身份可投中卧底的两票中命中一票 |
 | [默认三局 `9842616d`](VALIDATION.zh-CN.md#默认三局与三人-pk) | 一次换席，3/3 双端结算，85 个节点，公开发言 32/32、选票 35/35 逐字一致。小满发言 6 次无违规，6 张引文票均有效。第三局小满参加 PK 发言和复投，常规及复投均为 2 比 2 比 2 |
 | 连续两局 `404c6e3a` | 同一进程从 1 号平民换到 5 号卧底。两局双端结算，43 个完成节点。全席交接 34/34 一致，小满 3 次发言无违规，3 票有效，均有重试，无 PK |
 | 纯文本版 `d0eef893` | 3 次部署、3 桌双端结算、58 个完成节点。全席发言 23/23、票面 23/23 一致。小满 4 次发言无违规，4 票有效，未触发 PK |
@@ -117,9 +119,9 @@ python3 "$example/audit_referee.py" "$state"
 
 ## 先在观众席投一票
 
-观众席收录三桌默认实战和三桌历史对局。在 GitHub 文件页点右上角的 **Download raw file**，保存为 `spectator.html` 后双击打开。页面离线运行，首次体验无需安装依赖或配置模型。[打开观众席](spectator.html)
+观众席按版本列出 9 桌默认牌局，全部来自已结算的实际对局。在 GitHub 文件页点右上角的 **Download raw file**，保存为 `spectator.html` 后双击打开。页面离线运行，首次体验无需安装依赖或配置模型。[打开观众席](spectator.html)
 
-建议先玩默认桌 `0c6c6029`。读完发言选一席，锁票后才能看到原桌票型和小满引用的两句原话。下一步进入三人 PK，能回看常规发言。你的选择单独记分，后续轮次沿原桌推进。每桌进度在本次打开期间保留。[默认三局与引用](evidence/stock-dec15.json) · [历史三局](evidence/mixed-games.json)
+建议先玩默认桌 `0c6c6029`。读完发言选一席，锁票后才能看到原桌票型和小满引用的两句原话。下一步进入三人 PK，能回看常规发言。你的选择单独记分，后续轮次沿原桌推进。终局只统计有机会投中卧底的轮次。若小满是卧底，只展示其实际投向。每桌进度在本次打开期间保留。[默认三局与引用](evidence/stock-dec15.json) · [投票版本实桌](evidence/stock-votes.json) · [两批独立出题和未命中记录](VALIDATION.zh-CN.md#投票决策对照)
 
 ## 接入笔记
 

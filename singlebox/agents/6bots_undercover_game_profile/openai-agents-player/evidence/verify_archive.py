@@ -273,9 +273,10 @@ def verify_published_votes(attachment, table, *, prior):
 def verify(data):
     require(data["stock_referee"] is True and data["human"] == "automated" and data["model"] == "Spark-X2.6",
             "Wrong protocol")
-    earlier = json.loads((HERE / "grounded-games.json").read_text(encoding="utf-8"))
-    prior = next(g for g in earlier["sessions"] if g["session_suffix"] == "222fddd0")
-    require(earlier["player_commit"] == "0ee1e97f875a72d957a0eacbafe493410c41b34c"
+    prior = data["prior_table"]
+    raw = json.dumps(prior, sort_keys=True, separators=(",", ":")).encode()
+    require(hashlib.sha256(raw).hexdigest() == "4bac7702ca812a9085ce34b4b22dc242abad7bc2483836120b2b7e35572c37dd"
+            and data["prior_commit"] == "0ee1e97f875a72d957a0eacbafe493410c41b34c"
             and prior["fully_closed"] and prior["all_graphs_completed"] and not prior["recovery"],
             "Missing previously completed game")
     verify_published_votes(data["prior_pk"], prior, prior=True)
@@ -379,6 +380,12 @@ def verify_triple(series, history, pair):
                          dict(finished=3, sdk_strict=3, all_verbatim=3, nodes=85, traced=67, handoffs=67,
                               public_turns=67, speeches=6, speech_violations=0, valid_votes=6, vote_evidence=6,
                               natural_pk=1, pk_speeches=1, pk_votes=1, pk_cited_votes=1))
+    verify_citations(series, "308dd5eac716c4521023c704c38ea3c879893b234610b63976f9aaf97eb63a57")
+    return counts
+
+
+def verify_citations(series, expected_digest):
+    """Replay only the published evidence available before each ballot."""
     engine = runpy.run_path(str(HERE.parent / "ballot.py"))
     for table in series["tables"]:
         prior = []
@@ -388,17 +395,49 @@ def verify_triple(series, history, pair):
                 lines = [{"seat": int(s), "text": v} for s, v in sorted(flow["public"].items())]
                 prior.append(dict(speeches=lines, round=flow["round"], stage=flow["stage"]))
                 continue
-            sdk = flow["sdk"]
-            lead, context = sdk["refs"]
-            draft = json.dumps(dict(lead=lead, context=context))
+            sdk = flow.get("sdk")
+            if not sdk or "vote_evidence" not in sdk["events"]:
+                continue
+            lead, *context = sdk["refs"]
+            draft = json.dumps(dict(lead=lead, context=context[0] if context else None))
             choices = tuple(s for s in flow["order"] if s != table["seat"])
             decision = engine["resolve_ballot"](draft, choices, engine["public_clues"](prior))
             require(decision == (sdk["cited_seat"], sdk["basis"], sdk["refs"]), "Wrong public citation")
     # Pin exact observations too, including equivalent changes to both sides of a handoff.
     raw = json.dumps(series, sort_keys=True, separators=(",", ":")).encode()
-    require(hashlib.sha256(raw).hexdigest() == "308dd5eac716c4521023c704c38ea3c879893b234610b63976f9aaf97eb63a57",
+    require(hashlib.sha256(raw).hexdigest() == expected_digest,
             "Published continuous games changed")
-    return counts
+
+
+VOTE_BUILDS = (
+    ("9ed2703f9a28fb0a15ef6daf3f66d7eaff9907b8", ("d883fbf6", "6fb46957", "df2f0a51"),
+     "a23810b6a8706c55aaed17166272a2b5302761073bb3bc86456deffbe793bfcf"),
+    ("0063a2f3257859fbaa11b7b5319593e01c280bdb", ("7ed2103b", "894ac2ad", "c1516f6a"),
+     "fac84d5368f38cb92b9092e4827081e2dc9fb812c3fc7c4dffa04531a7bdb855"),
+)
+
+
+def verify_vote_games(batches, earlier):
+    """Count a civilian hit only when the spy is among this vote's eligible seats."""
+    outputs = []
+    for series, (version, sessions, digest) in zip(batches, VOTE_BUILDS, strict=True):
+        counts = _continuous(series, [*earlier, *batches[:len(outputs)]], version, sessions, {})
+        verify_citations(series, digest)
+        for table in series["tables"]:
+            spy = table["result"]["published_undercover"]
+            for flow in table["flows"]:
+                if flow["kind"] != "vote" or "sdk" not in flow:
+                    continue
+                if table["seat"] == spy:
+                    counts["spy_votes"] += 1
+                elif spy not in flow["order"]:
+                    counts["unavailable"] += 1
+                else:
+                    counts["eligible"] += 1
+                    counts["hits"] += int(flow["counted"][str(table["seat"])] == spy)
+                    counts["cited_hits"] += int(flow["sdk"].get("cited_seat") == spy)
+        outputs.append(counts)
+    return outputs
 
 
 if __name__ == "__main__":
@@ -411,6 +450,9 @@ if __name__ == "__main__":
     print(pair["version"][:8], "continuous", json.dumps(verify_continuous(pair, data), sort_keys=True))
     triple = json.loads((HERE / "stock-dec15.json").read_text(encoding="utf-8"))
     print(triple["version"][:8], "continuous", json.dumps(verify_triple(triple, data, pair), sort_keys=True))
+    batches = json.loads((HERE / "stock-votes.json").read_text(encoding="utf-8"))
+    for group, counts in zip(batches, verify_vote_games(batches, [*data["series"], pair, triple])):
+        print(group["version"][:8], "voting", json.dumps(counts, sort_keys=True))
     for table in triple["tables"]:
         for flow in table["flows"]:
             if flow["kind"] == "vote":

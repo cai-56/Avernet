@@ -3,9 +3,60 @@ import copy
 import json
 from pathlib import Path
 import runpy
+import sys
+from tempfile import TemporaryDirectory
 import unittest
 
 from evidence.verify_archive import REFEREE
+
+
+class BallotReplayTest(unittest.TestCase):
+    def test_earlier_checkout_cannot_borrow_current_rules_or_replace_them_after_a_failure(self):
+        from evidence.replay_ballots import previous
+        active = sys.modules["ballot"]
+        with TemporaryDirectory() as directory:
+            src = Path(directory)
+            (src / "player.py").write_text("import ballot\nrule = ballot.resolve_ballot\n", encoding="utf-8")
+            with self.assertRaises(ImportError):
+                previous(src)
+            self.assertIs(sys.modules["ballot"], active)
+            (src / "ballot.py").write_text("resolve_ballot = 'old'\n", encoding="utf-8")
+            self.assertEqual(previous(src).rule, "old")
+            self.assertIs(sys.modules["ballot"], active)
+
+    def test_lucky_draw_and_forced_pk_are_not_cited_hits(self):
+        from evidence.replay_ballots import outcome
+        for choice in ("fallback_pk_draw", "forced_pk_vote", "vote_evidence"):
+            row = dict(vote="我投2号", events=[dict(event=choice, seat=2)])
+            self.assertEqual(outcome(row), choice)
+            self.assertEqual(outcome(dict(row, vote="我投1号")), "uncited")
+        self.assertEqual(outcome(dict(vote="我弃权")), "abstain")
+        self.assertEqual(outcome(dict(error="TimeoutError")), "error")
+
+    def test_independent_pairs_require_both_attributions_and_the_recorded_decision(self):
+        from evidence.replay_ballots import RESULTS, verify_results
+        report = verify_results()
+        totals = [r for r in report if r["group"] == "independent"]
+        self.assertEqual([(r["hits"], r["both"]) for r in totals], [(6, 1), (9, 4), (6, 2)])
+        other = [r for r in report if r["group"] == "second"]
+        self.assertEqual([(r["hits"], r["abstentions"]) for r in other], [(7, 1), (5, 0), (4, 0)])
+        self.assertEqual([a["neither"] + b["neither"] for a, b in zip(totals, other)][:2], [3, 6])
+        rows = [json.loads(line) for line in RESULTS.read_text(encoding="utf-8").splitlines()]
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "edited.jsonl"
+            duplicate = RESULTS.read_text(encoding="utf-8").replace('"seat":5', '"seat":4,"seat":5', 1)
+            path.write_text(duplicate, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "vote_evidence_json"):
+                verify_results(path)
+            vote = rows[0]["D"]
+            for obj, key, value in ((rows[0], "swapped", True), (rows[0], "target", 1),
+                                    (rows[0], "input", "0" * 64),
+                                    (vote, "seat", 4), (vote, "refs", ["E404"]), (vote, "ms", 1)):
+                old, obj[key] = obj[key], value
+                path.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+                with self.subTest(key=key), self.assertRaises(ValueError):
+                    verify_results(path)
+                obj[key] = old
 
 
 class StockReplayTest(unittest.TestCase):
@@ -128,6 +179,25 @@ class StockReplayTest(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 verify_triple(series, history, pair)
             obj[key] = previous
+
+    def test_count_only_eligible_civilian_votes_and_keep_another_players_invalid_vote(self):
+        from evidence.verify_archive import verify_vote_games
+        path = Path(__file__).parent / "evidence" / "stock-votes.json"
+        batches = json.loads(path.read_text(encoding="utf-8"))
+        first, second = verify_vote_games(batches, [])
+        self.assertEqual((first["eligible"], first["hits"], first["spy_votes"]), (2, 0, 2))
+        self.assertEqual((second["eligible"], second["hits"], second["spy_votes"]), (2, 1, 3))
+        self.assertEqual((second["public_turns"], second["natural_pk"], second["tied_pk"]), (56, 1, 1))
+        tables = batches[1]["tables"]
+        invalid = tables[0]["flows"][1]
+        self.assertEqual(invalid["counted"]["6"], "invalid")
+        for obj, key, value in ((invalid["counted"], "6", "abstain"),
+                                (tables[1]["flows"][3]["sdk"], "refs", ["E1"]),
+                                (tables[1]["result"], "published_undercover", 2)):
+            old, obj[key] = obj[key], value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                verify_vote_games(batches, [])
+            obj[key] = old
 
     def test_completed_archives_cannot_be_excluded_by_changing_their_status(self):
         from evidence.verify_archive import verify

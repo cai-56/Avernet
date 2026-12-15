@@ -1371,6 +1371,43 @@
       ]
     }
   ],
+  "prior_commit": "0ee1e97f875a72d957a0eacbafe493410c41b34c",
+  "prior_table": {
+    "number": 2,
+    "session_suffix": "222fddd0",
+    "status": "completed",
+    "phase": "FINISHED",
+    "reason": null,
+    "seconds": 498.6,
+    "recovery": 0,
+    "human_actions": 4,
+    "seat": 5,
+    "actions": {
+      "speeches": 1,
+      "speech_violations": 0,
+      "valid_votes": 2,
+      "abstentions": 0,
+      "invalid_votes": 0
+    },
+    "ballots": [
+      {"round":1,"stage":"regular","ballot":"我投1号","target":1},
+      {"round":1,"stage":"pk","ballot":"我投1号","target":1}
+    ],
+    "graphs": [
+      {"run":"sm-39de4833-32ea-4e68-8a62-db811f363db4","status":"completed","nodes":{"completed":7},"node_ids":["collect","speak_1","speak_2","speak_3","speak_4","speak_5","speak_6"]},
+      {"run":"sm-22064d32-9c97-4924-ae60-6fcc2e54dc1f","status":"completed","nodes":{"completed":8},"node_ids":["tally","vote_1","vote_2","vote_3","vote_4","vote_5","vote_6","vote_start"]},
+      {"run":"sm-84426ad9-1f6c-4a85-9f6a-106b885895d4","status":"completed","nodes":{"completed":3},"node_ids":["collect","speak_1","speak_6"]},
+      {"run":"sm-67d274d5-2491-4ee6-982c-d9730f90f405","status":"completed","nodes":{"completed":8},"node_ids":["tally","vote_1","vote_2","vote_3","vote_4","vote_5","vote_6","vote_start"]}
+    ],
+    "vote_evidence": [
+      {"node":"vote_5","seat":1,"basis":"comparison","refs":["E1","E2"],"run":"sm-22064d32-9c97-4924-ae60-6fcc2e54dc1f","sent_final":true,"artifact":"我投1号","sources":[{"ref":"E1","seat":1,"turn":"1.regular","text":"有时看过之后，会觉得离真实近了一点。"},{"ref":"E2","seat":2,"turn":"1.regular","text":"过些日子再想起时，常只剩几段印象。"}]},
+      {"node":"vote_5","seat":1,"basis":"card","refs":["E1"],"run":"sm-67d274d5-2491-4ee6-982c-d9730f90f405","sent_final":true,"artifact":"我投1号","sources":[{"ref":"E1","seat":1,"turn":"1.regular","text":"有时看过之后，会觉得离真实近了一点。"}]}
+    ],
+    "fully_closed": true,
+    "all_graphs_completed": true,
+    "configuration": "default-release",
+    "round_at_last_observation": 1
+  },
   "prior_pk": {
     "session": "222fddd0",
     "sha256": "839a99e4ae05e7699be83acfac5863ee18b8427aaf263c1dc7d068cdec9b7071",

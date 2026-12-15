@@ -188,7 +188,7 @@ export OPENAI_MODEL_API=chat-completions
 export OPENAI_MODEL="${OPENCLAW_OPENAI_MODEL_ID:?请载入当前网关的 Chat Completions 模型 ID}"
 ```
 
-发言首稿和单回合的一两个席位对照使用 512 个输出 token 上限。Responses 将推理计入输出预算。如果服务明确报告发言首稿耗尽 token，且节点剩余时间超过首稿耗时再加一秒，小满用 1536 个 token 的上限再试一次，交付前仍按主持人的 25 字规则校验。多席位或跨回合的引文投票也给到 1536 个。Chat Completions 路线使用 512 个。当 Chat Completions 模型为 `Spark-X2.5-4B`、`Spark-X2.6` 或 `Spark-X2.6-Preview` 时，小满在写发言、改稿和写遗言时使用 `reasoning_effort=none`，把预算留给上桌的句子。其中 Spark-X2.6 的多席或跨轮引文票首稿也使用该参数，单轮一两席排序和其他型号保持原设置。若这些型号在 512 个输出 token 内耗尽预算，SDK 报告截断，小满在原有的改票机会中关闭思考，再按同一组公开引文选票。限时 PK 有可用引文时，首个请求最多使用剩余时间的一半。如果到时模型还没返回，小满取消这次等待，用剩下的时间向模型再要一张有引文依据的票。对限时 PK，若模型连续两稿都把两席的引文排序写成无法解析的格式，且还有一次请求的时间，小满让模型直接从这两席的公开原话中选一个引文编号，再核验对应席位。其他支持此参数的模型可设置 `OPENAI_SPEECH_REASONING=none`，要让所有发言也沿用模型设置可选 `provider`。命令行等价参数为 `--speech-reasoning`。投票首稿可用 `--vote-reasoning provider` 沿用服务端设置，`none` 关闭思考，默认 `auto`。可通过 `OPENAI_VOTE_REASONING` 指定同一设置。模型用单个 Markdown 代码块包装私下的引文 JSON 时，会先去掉外层围栏，再核对引文与候选席位，最后只向 BCN 提交票面。
+发言首稿和单回合的一两个席位对照使用 512 个输出 token 上限。Responses 将推理计入输出预算。如果服务明确报告发言首稿耗尽 token，且节点剩余时间超过首稿耗时再加一秒，小满用 1536 个 token 的上限再试一次，交付前仍按主持人的 25 字规则校验。多席位或跨回合的引文投票也给到 1536 个。Chat Completions 路线使用 512 个。当 Chat Completions 模型为 `Spark-X2.5-4B`、`Spark-X2.6` 或 `Spark-X2.6-Preview` 时，小满在写发言、改稿和写遗言时使用 `reasoning_effort=none`，把预算留给上桌的句子。其中 Spark-X2.6 的多席或跨轮引文票首稿也使用该参数，单轮一两席排序和其他型号保持原设置。若这些型号在 512 个输出 token 内耗尽预算，SDK 报告截断，小满在原有的改票机会中关闭思考，再按同一组公开引文选票。限时 PK 有可用引文时，首个请求最多使用剩余时间的一半。如果到时模型还没返回，小满取消这次等待，用剩下的时间向模型再要一张有引文依据的票。对限时 PK，若 Spark 模型连续两稿未通过引文校验，或其他模型第二稿仍未正确排列两席引文，且还有一次请求的时间，小满让模型直接从候选各自最新的公开原话中选一个引文编号。此时只接受本次展示的编号，不能借用旧轮次的 JSON 或引文编号。其他支持此参数的模型可设置 `OPENAI_SPEECH_REASONING=none`，要让所有发言也沿用模型设置可选 `provider`。命令行等价参数为 `--speech-reasoning`。投票首稿可用 `--vote-reasoning provider` 沿用服务端设置，`none` 关闭思考，默认 `auto`。可通过 `OPENAI_VOTE_REASONING` 指定同一设置。模型用单个 Markdown 代码块包装私下的引文 JSON 时，会先去掉外层围栏，再核对引文与候选席位，最后只向 BCN 提交票面。
 
 <details>
 <summary>可选部署 · 本机 Ollama</summary>
@@ -251,4 +251,6 @@ python evidence/replay_ballots.py --pairs
 python evidence/replay_ballots.py --pairs --compare-player-dir "$previous"
 ```
 
-第二组共 12 对题。把目标和对照席的发言在每一轮对换，检查投向是否随内容移动。题目人为构造，不能据此估算下一桌的胜率。
+加 `--pairs` 后共 30 对题。把目标和对照席的发言在每一轮对换，检查投向是否随内容移动。每次调用都区分票面相符（`matches`）和有引文的命中（`cited_match`）。抽签、唯一候选直投、弃权或异常均不会计入后者。题目人为构造，不能据此估算下一桌的胜率。
+
+离线可运行 `python3 -B -S evidence/replay_ballots.py --verify`，按[各组版本和题型](VALIDATION.zh-CN.md#投票决策对照)复算实际票、两版均正确的题数、重试次数和耗时中位数。

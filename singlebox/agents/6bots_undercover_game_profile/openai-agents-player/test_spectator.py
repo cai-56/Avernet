@@ -14,40 +14,26 @@ class SpectatorGameTest(unittest.TestCase):
         embedded = re.search(r'<script type="application/json" id="matches">(.*?)</script>', html, re.S)
         cls.games = json.loads(embedded[1])
 
-    def test_new_tables_show_only_prior_clues_and_the_observed_pk_order(self):
-        records = json.loads((ROOT / "evidence/stock-dec15.json").read_text(encoding="utf-8"))["tables"]
+    def test_each_viewer_round_is_a_projection_of_the_same_published_turn(self):
+        evidence = ROOT / "evidence"
+        first = json.loads((evidence / "stock-dec15.json").read_text(encoding="utf-8"))
+        later = json.loads((evidence / "stock-votes.json").read_text(encoding="utf-8"))
+        records = [(g["version"][:8], t) for g in [first, *later] for t in reversed(g["tables"])]
         self.assertEqual(self.games[0]["source"], "0c6c6029")
-        for g, t in zip(self.games[:3], reversed(records), strict=True):
-            self.assertEqual(g["source"], t["session"])
-            self.assertEqual(g["worker"], t["seat"])
+        for g, (version, t) in zip(self.games, records, strict=True):
+            self.assertEqual((g["build"], g["source"], g["worker"]), (version, t["session"], t["seat"]))
             self.assertEqual(g["undercover"], t["result"]["published_undercover"])
-            self.assertEqual((g["result"], t["result"]["winner"]), ("原桌平民获胜。", "civilian"))
+            winner = "平民" if t["result"]["winner"] == "civilian" else "卧底"
+            self.assertEqual(g["result"], f"原桌{winner}获胜。")
             spoken = []
             for turn, a, v in zip(g["rounds"], t["flows"][::2], t["flows"][1::2], strict=True):
                 self.assertEqual(turn, dict(
                     round=a["round"], stage=a["stage"], speeches=[[int(s), x] for s, x in a["public"].items()],
-                    ballots=[[int(s), x] for s, x in v["counted"].items()], tied=v["tie"],
-                    out=None if v["tie"] else v["eliminated"], refs=v["sdk"]["refs"]))
+                    ballots=[[int(s), 0 if x == "abstain" else x] for s, x in v["counted"].items()], tied=v["tie"],
+                    out=None if v["tie"] else v["eliminated"], refs=v.get("sdk", {}).get("refs")))
                 spoken.extend(turn["speeches"])
-                lead, context = [spoken[int(ref[1:]) - 1] for ref in turn["refs"]]
-                self.assertEqual(lead[0], v["counted"][str(g["worker"])])
-                self.assertEqual(lead[0] == context[0], v["sdk"]["basis"] == "contradiction")
-
-    def test_playable_rounds_match_the_original_public_record(self):
-        games = self.games[3:]
-        original = json.loads((ROOT / "evidence/mixed-games.json").read_text(encoding="utf-8"))["games"]
-        self.assertEqual([g["source"] for g in games], [g["session_suffix"] for g in original])
-        for game, reference in zip(games, original):
-            self.assertEqual(reference["rules"]["undercover"], 1)
-            self.assertEqual(reference["result"]["reason"], "卧底已经全部出局")
-            self.assertEqual(game["undercover"], reference["rounds"][-1]["eliminated_seat"])
-            self.assertEqual(game["worker"], reference["replacement_seat"])
-            self.assertEqual(len(game["rounds"]), len(reference["rounds"]))
-            for turn, archive in zip(game["rounds"], reference["rounds"]):
-                self.assertTrue(archive["tallied"])
-                self.assertEqual(turn, {
-                    "round": archive["round"], "stage": archive["stage"],
-                    "speeches": [[s["seat"], s["text"]] for s in archive["public_speeches"]],
-                    "ballots": [[v["seat"], v["target"]] for v in archive["public_ballots"]],
-                    "out": archive["eliminated_seat"], "tied": archive["tied"],
-                })
+                if turn["refs"]:
+                    lead, *rest = [spoken[int(ref[1:]) - 1] for ref in turn["refs"]]
+                    self.assertEqual(lead[0], v["counted"][str(g["worker"])])
+                    if rest:
+                        self.assertEqual(lead[0] == rest[0][0], v["sdk"]["basis"] == "contradiction")
