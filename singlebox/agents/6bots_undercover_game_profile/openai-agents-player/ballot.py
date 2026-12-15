@@ -73,6 +73,14 @@ def ballot_instructions(clues: dict[str, Clue], choices: tuple[int, ...]) -> str
     )
 
 
+def opening_clues(clues: dict[str, Clue], choices: tuple[int, ...], number: object) -> dict[str, Clue]:
+    """Preserve public IDs and use the short comparison only on a full ordinary opening."""
+    if type(number) is not int or number != 1 or any(c.turn != "1.regular" for c in clues.values()):
+        return {}
+    eligible = {ref: c for ref, c in clues.items() if c.seat in choices}
+    return eligible if len({c.seat for c in eligible.values()}) >= 3 else {}
+
+
 def first_turn_vote(word: str, clues: dict[str, Clue]) -> str:
     statements = {ref: clue.text for ref, clue in clues.items()}
     return (

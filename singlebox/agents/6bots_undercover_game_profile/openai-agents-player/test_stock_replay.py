@@ -6,11 +6,37 @@ import runpy
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from evidence.verify_archive import REFEREE
 
 
 class BallotReplayTest(unittest.TestCase):
+    def test_standalone_replay_binds_the_history_even_when_citation_numbers_are_unchanged(self):
+        from evidence.replay_ballots import RESULTS, verify_results
+        read = Path.read_text
+
+        def edited(path, **kwargs):
+            text = read(path, **kwargs)
+            if path.name != "stock-dec15.json":
+                return text
+            series = json.loads(text)
+            series["tables"][0]["flows"][0]["public"]["4"] = "替换同一位作者的证词。"
+            return json.dumps(series)
+
+        with patch.object(Path, "read_text", edited), self.assertRaisesRegex(ValueError, "games changed"):
+            verify_results(RESULTS)
+
+    def test_opening_archive_cannot_use_a_players_own_quote_even_with_a_new_checksum(self):
+        import hashlib
+        from evidence.verify_archive import verify_citations
+        path = Path(__file__).parent / "evidence" / "stock-votes.json"
+        latest = json.loads(path.read_text(encoding="utf-8"))[-1]
+        latest["tables"][0]["flows"][1]["sdk"]["refs"][1] = "E1"
+        raw = json.dumps(latest, sort_keys=True, separators=(",", ":")).encode()
+        with self.assertRaisesRegex(ValueError, "vote_evidence_refs"):
+            verify_citations(latest, hashlib.sha256(raw).hexdigest())
+
     def test_earlier_checkout_cannot_borrow_current_rules_or_replace_them_after_a_failure(self):
         from evidence.replay_ballots import previous
         active = sys.modules["ballot"]
@@ -48,13 +74,31 @@ class BallotReplayTest(unittest.TestCase):
             path.write_text(duplicate, encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "vote_evidence_json"):
                 verify_results(path)
-            vote = rows[0]["D"]
+            vote = rows[0]["runs"]["development"]["D"]
             for obj, key, value in ((rows[0], "swapped", True), (rows[0], "target", 1),
                                     (rows[0], "input", "0" * 64),
                                     (vote, "seat", 4), (vote, "refs", ["E404"]), (vote, "ms", 1)):
                 old, obj[key] = obj[key], value
                 path.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
                 with self.subTest(key=key), self.assertRaises(ValueError):
+                    verify_results(path)
+                obj[key] = old
+
+    def test_closed_replays_keep_ineligible_votes_and_exclude_non_candidates_from_openings(self):
+        from evidence.replay_ballots import RESULTS, verify_results
+        stats = {(r["group"], r["version"]): r for r in verify_results()}
+        self.assertEqual([(stats[g, "G"]["votes"], stats[g, "G"]["eligible"], stats[g, "G"]["hits"])
+                          for g in ("past_1", "past_2", "later_1")], [(10, 7, 5), (10, 7, 3), (5, 2, 2)])
+        rows = [json.loads(line) for line in RESULTS.read_text(encoding="utf-8").splitlines()]
+        excluded = next(r for r in rows if "past_1" in r["runs"] and r["case"].endswith("/pk"))
+        first = next(r for r in rows if r["case"] == "e74df414/1/regular")
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "edited.jsonl"
+            for obj, key, value, error in ((excluded, "target", 2, "eligibility"),
+                                           (first["runs"]["past_1"]["G"]["refs"], 1, "E2", "vote_evidence_refs")):
+                old, obj[key] = obj[key], value
+                path.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, error):
                     verify_results(path)
                 obj[key] = old
 
@@ -184,7 +228,8 @@ class StockReplayTest(unittest.TestCase):
         from evidence.verify_archive import verify_vote_games
         path = Path(__file__).parent / "evidence" / "stock-votes.json"
         batches = json.loads(path.read_text(encoding="utf-8"))
-        first, second = verify_vote_games(batches, [])
+        first, second, latest = verify_vote_games(batches, [])
+        self.assertEqual((latest["eligible"], latest["hits"], latest["cited_hits"]), (3, 1, 1))
         self.assertEqual((first["eligible"], first["hits"], first["spy_votes"]), (2, 0, 2))
         self.assertEqual((second["eligible"], second["hits"], second["spy_votes"]), (2, 1, 3))
         self.assertEqual((second["public_turns"], second["natural_pk"], second["tied_pk"]), (56, 1, 1))

@@ -316,5 +316,163 @@
       }
     }
   ]
+},
+{
+  "version": "789bef31dd988d8dd463a4765ef4084693e96a18",
+  "stock_referee": true,
+  "human": "automated",
+  "model": "Spark-X2.6",
+  "deployments": 1,
+  "tables": [
+    {
+      "attempt": 1,
+      "session": "012ddd01",
+      "start_ms": 1797319483679,
+      "seconds": 439.2,
+      "seat": 1,
+      "starts": 1,
+      "recovery": 0,
+      "human_inputs": 2,
+      "checks": 373,
+      "restored": true,
+      "bcs": "completed",
+      "phase": "FINISHED",
+      "actions": {
+        "speeches": 2,
+        "speech_violations": 0,
+        "valid_votes": 2,
+        "abstentions": 0,
+        "invalid_votes": 0
+      },
+      "sdk_strict": true,
+      "result": {
+        "session_suffix": "012ddd01",
+        "bcs_status": "completed",
+        "referee_phase": "FINISHED",
+        "round": 2,
+        "result_verified": true,
+        "status": "verified",
+        "winner": "civilian",
+        "result_sha256": "fe9e978b8e0b630b1f9d920803355e510eb263a3fac5110fd4e93549b1af3af7",
+        "published_undercover": 2
+      },
+      "reread": true,
+      "announced": true,
+      "format_hints": [
+        "speak",
+        "vote"
+      ],
+      "flows": [
+        {"run":"sm-e616af7e-637b-4591-b9f6-0c56786c9ce5","kind":"speak","round":1,"stage":"regular","render":1,"time":1797319499280,"nodes":["collect","speak_1","speak_2","speak_3","speak_4","speak_5","speak_6"],"completed":7,"done":true,"args":1,"parents_verified":[1,2,3,4,5,6],"archive_verified":[1,2,3,4,5,6],"changed":[],"wrapped":[],"violations":[],"lengths":{"1":[16,16],"2":[19,19],"3":[15,15],"4":[13,13],"5":[11,11],"6":[14,14]},"sdk":{"delivery":"smnode-sm-e616af7e-637b-4591-b9f6-0c56786c9ce5-speak_1-0","events":["accepted","final"],"elapsed_ms":2083,"source_violation":false},"sha256":["4bc60933098f8034f7e05a74203ad2e97bcdcca8c4a4f2f3443b4260b2785442","4bc60933098f8034f7e05a74203ad2e97bcdcca8c4a4f2f3443b4260b2785442"],"public":{"1":"出差收拾行李时，总得先塞它进包里","2":"薄薄一片，大概就搁在桌边，伸手就能够着","3":"合上那一下，整个人都觉得妥帖了","4":"有边有角，拿起来比巴掌大些","5":"有人专门留意这种东西。","6":"常放手边，翻开是一页挨着一页"}},
+        {"run":"sm-4e0cb430-19fb-4c91-8b77-a51a8f46e8af","kind":"vote","round":1,"stage":"regular","render":1,"time":1797319719392,"nodes":["tally","vote_1","vote_2","vote_3","vote_4","vote_5","vote_6","vote_start"],"completed":8,"done":true,"args":1,"parents_verified":[1,2,3,4,5,6],"archive_verified":[1,2,3,4,5,6],"changed":[],"wrapped":[],"violations":[],"original":{"1":2,"2":6,"3":5,"4":5,"5":2,"6":5},"counted":{"1":2,"2":6,"3":5,"4":5,"5":2,"6":5},"parsed":[1,2,3,4,5,6],"counts":{"2":2,"6":1,"5":3},"eliminated":5,"tie":false,"order":[1,2,3,4,5,6],"pending":false,"sdk":{"delivery":"smnode-sm-4e0cb430-19fb-4c91-8b77-a51a8f46e8af-vote_1-0","events":["accepted","vote_evidence","final"],"elapsed_ms":3518,"ballot":"我投2号","cited_seat":2,"basis":"comparison","refs":["E2","E6"]},"sha256":["f527d97971324fbd346956c25a64cf47daad9eb4fb00d360adb8a384b8a3c7ad","f527d97971324fbd346956c25a64cf47daad9eb4fb00d360adb8a384b8a3c7ad"],"public":{"1":"我投2号","2":"我投6号","3":"我投5号","4":"我投5号","5":"我投2号","6":"我投5号"}},
+        {"run":"sm-51f96798-af5f-4dd7-8d30-4891d4262f58","kind":"speak","round":2,"stage":"regular","render":1,"time":1797319758291,"nodes":["collect","speak_1","speak_2","speak_3","speak_4","speak_6"],"completed":6,"done":true,"args":1,"parents_verified":[1,2,3,4,6],"archive_verified":[1,2,3,4,6],"changed":[],"wrapped":[],"violations":[],"lengths":{"1":[14,14],"2":[18,18],"3":[14,14],"4":[14,14],"6":[15,15]},"sdk":{"delivery":"smnode-sm-51f96798-af5f-4dd7-8d30-4891d4262f58-speak_1-0","events":["accepted","final"],"elapsed_ms":2767,"source_violation":false},"sha256":["0e338985eec0a7276f3b8effb95e2af09321ae367e1a960b5c17e209353c4d88","0e338985eec0a7276f3b8effb95e2af09321ae367e1a960b5c17e209353c4d88"],"public":{"1":"写东西时，总把它摊在桌前翻看","2":"电量撑不撑得住，出门前多半会先看一眼","3":"随身带着，想记点什么都先找它","4":"纸页翻多了，边角自然发毛起卷","6":"外皮裹得严实，摊在桌上平平整整"}},
+        {"run":"sm-efb239bd-fb11-48ce-92da-285d00d501d7","kind":"vote","round":2,"stage":"regular","render":1,"time":1797319884682,"nodes":["tally","vote_1","vote_2","vote_3","vote_4","vote_6","vote_start"],"completed":7,"done":true,"args":1,"parents_verified":[1,2,3,4,6],"archive_verified":[1,2,3,4,6],"changed":[],"wrapped":[],"violations":[],"original":{"1":4,"2":4,"3":2,"4":2,"6":2},"counted":{"1":4,"2":4,"3":2,"4":2,"6":2},"parsed":[1,2,3,4,6],"counts":{"4":2,"2":3},"eliminated":2,"tie":false,"order":[1,2,3,4,6],"pending":false,"sdk":{"delivery":"smnode-sm-efb239bd-fb11-48ce-92da-285d00d501d7-vote_1-0","events":["accepted","vote_evidence","final"],"elapsed_ms":4628,"ballot":"我投4号","cited_seat":4,"basis":"comparison","refs":["E10","E2"]},"sha256":["2efe443aff0358429219263d85a8681d74660cb92f09836984480f041bfcce54","2efe443aff0358429219263d85a8681d74660cb92f09836984480f041bfcce54"],"public":{"1":"我投4号","2":"我投4号","3":"我投2号","4":"我投2号","6":"我投2号"}}
+      ],
+      "revealed": {
+        "undercover": [
+          2
+        ],
+        "max_rounds": 6
+      }
+    },
+    {
+      "attempt": 2,
+      "session": "c11bc05d",
+      "start_ms": 1797319954634,
+      "seconds": 235.2,
+      "seat": 4,
+      "starts": 1,
+      "recovery": 0,
+      "human_inputs": 2,
+      "checks": 373,
+      "restored": true,
+      "bcs": "completed",
+      "phase": "FINISHED",
+      "actions": {
+        "speeches": 1,
+        "speech_violations": 0,
+        "valid_votes": 1,
+        "abstentions": 0,
+        "invalid_votes": 0
+      },
+      "sdk_strict": true,
+      "result": {
+        "session_suffix": "c11bc05d",
+        "bcs_status": "completed",
+        "referee_phase": "FINISHED",
+        "round": 1,
+        "result_verified": true,
+        "status": "verified",
+        "winner": "civilian",
+        "result_sha256": "bdd47978ada3a5f81f41d208b5d8a8f5ed1c905683f06fcddef7d04e934334b0",
+        "published_undercover": 4
+      },
+      "reread": true,
+      "announced": true,
+      "format_hints": [
+        "speak",
+        "vote"
+      ],
+      "flows": [
+        {"run":"sm-e1dd597b-c7c3-4da2-8ae0-8cb626282003","kind":"speak","round":1,"stage":"regular","render":1,"time":1797319969016,"nodes":["collect","speak_1","speak_2","speak_3","speak_4","speak_5","speak_6"],"completed":7,"done":true,"args":1,"parents_verified":[1,2,3,4,5,6],"archive_verified":[1,2,3,4,5,6],"changed":[],"wrapped":[],"violations":[],"lengths":{"1":[20,20],"2":[14,14],"3":[14,14],"4":[15,15],"5":[13,13],"6":[18,18]},"sdk":{"delivery":"smnode-sm-e1dd597b-c7c3-4da2-8ae0-8cb626282003-speak_4-0","events":["accepted","final"],"elapsed_ms":2879,"source_violation":false},"sha256":["5bb076c49d27e6c3522875b21f34a0ebc57cdcda5022545a6e7b3e319ced2eca","5bb076c49d27e6c3522875b21f34a0ebc57cdcda5022545a6e7b3e319ced2eca"],"public":{"1":"平时收在抽屉里，个头不大，随身带着也方便","2":"把当天的事写下来，心里就踏实","3":"合起来不厚，一页一页排得整齐","4":"旧年全家照，往桌角一摆就看半天","5":"遇到合适场合才容易想起它。","6":"就这么说吧，压在枕底下，半夜翻最有味"}},
+        {"run":"sm-60fa9b6d-81f4-4d76-9ad8-88687f98cdc0","kind":"vote","round":1,"stage":"regular","render":1,"time":1797320138304,"nodes":["tally","vote_1","vote_2","vote_3","vote_4","vote_5","vote_6","vote_start"],"completed":8,"done":true,"args":1,"parents_verified":[1,2,3,4,5,6],"archive_verified":[1,2,3,4,5,6],"changed":[],"wrapped":[],"violations":[],"original":{"1":4,"2":4,"3":5,"4":2,"5":6,"6":4},"counted":{"1":4,"2":4,"3":5,"4":2,"5":6,"6":4},"parsed":[1,2,3,4,5,6],"counts":{"4":3,"5":1,"2":1,"6":1},"eliminated":4,"tie":false,"order":[1,2,3,4,5,6],"pending":false,"sdk":{"delivery":"smnode-sm-60fa9b6d-81f4-4d76-9ad8-88687f98cdc0-vote_4-0","events":["accepted","vote_evidence","final"],"elapsed_ms":2568,"ballot":"我投2号","cited_seat":2,"basis":"comparison","refs":["E2","E3"]},"sha256":["fff4a2176a31589fe13ad8630e0730c7a1e81e08d9c1f02e4dde16408c083ab4","fff4a2176a31589fe13ad8630e0730c7a1e81e08d9c1f02e4dde16408c083ab4"],"public":{"1":"我投4号","2":"我投4号","3":"我投5号","4":"我投2号","5":"我投6号","6":"我投4号"}}
+      ],
+      "revealed": {
+        "undercover": [
+          4
+        ],
+        "max_rounds": 6
+      }
+    },
+    {
+      "attempt": 3,
+      "session": "09e8ca6b",
+      "start_ms": 1797320271222,
+      "seconds": 293.4,
+      "seat": 2,
+      "starts": 1,
+      "recovery": 0,
+      "human_inputs": 2,
+      "checks": 373,
+      "restored": true,
+      "bcs": "completed",
+      "phase": "FINISHED",
+      "actions": {
+        "speeches": 1,
+        "speech_violations": 0,
+        "valid_votes": 1,
+        "abstentions": 0,
+        "invalid_votes": 0
+      },
+      "sdk_strict": true,
+      "result": {
+        "session_suffix": "09e8ca6b",
+        "bcs_status": "completed",
+        "referee_phase": "FINISHED",
+        "round": 1,
+        "result_verified": true,
+        "status": "verified",
+        "winner": "civilian",
+        "result_sha256": "8b764ef1e55ae163fb4a1b843f4559339a39e8522aeaea26691537102cadc91b",
+        "published_undercover": 5
+      },
+      "reread": true,
+      "announced": true,
+      "format_hints": [
+        "speak",
+        "vote"
+      ],
+      "flows": [
+        {"run":"sm-6d308e6b-9a5a-4004-a897-7aa0e9b7b5a3","kind":"speak","round":1,"stage":"regular","render":1,"time":1797320315766,"nodes":["collect","speak_1","speak_2","speak_3","speak_4","speak_5","speak_6"],"completed":7,"done":true,"args":1,"parents_verified":[1,2,3,4,5,6],"archive_verified":[1,2,3,4,5,6],"changed":[],"wrapped":[],"violations":[],"lengths":{"1":[13,13],"2":[14,14],"3":[18,18],"4":[14,14],"5":[13,13],"6":[15,15]},"sdk":{"delivery":"smnode-sm-6d308e6b-9a5a-4004-a897-7aa0e9b7b5a3-speak_2-0","events":["accepted","final"],"elapsed_ms":2769,"source_violation":false},"sha256":["4184d95db9a0ef0ed8326256f441366c00a493f92b0c1bcb22a79ff252361ed0","4184d95db9a0ef0ed8326256f441366c00a493f92b0c1bcb22a79ff252361ed0"],"public":{"1":"遇到合适场合才容易想起它。","2":"天热出门前，常把它往脚上套。","3":"材质不怕水，用完随便冲冲，晾着就行。","4":"底薄带松，走哪都像踩在风上。","5":"下班回家，脚底总先碰到它。","6":"几根带子搭在脚面，其余全露着。"}},
+        {"run":"sm-ea6fbb0d-3776-4a3d-8695-210218772f5b","kind":"vote","round":1,"stage":"regular","render":1,"time":1797320503445,"nodes":["tally","vote_1","vote_2","vote_3","vote_4","vote_5","vote_6","vote_start"],"completed":8,"done":true,"args":1,"parents_verified":[1,2,3,4,5,6],"archive_verified":[1,2,3,4,5,6],"changed":[],"wrapped":[],"violations":[],"original":{"1":5,"2":3,"3":5,"4":3,"5":1,"6":5},"counted":{"1":5,"2":3,"3":5,"4":3,"5":1,"6":5},"parsed":[1,2,3,4,5,6],"counts":{"5":3,"3":2,"1":1},"eliminated":5,"tie":false,"order":[1,2,3,4,5,6],"pending":false,"sdk":{"delivery":"smnode-sm-ea6fbb0d-3776-4a3d-8695-210218772f5b-vote_2-0","events":["accepted","vote_evidence","final"],"elapsed_ms":2391,"ballot":"我投3号","cited_seat":3,"basis":"comparison","refs":["E3","E4"]},"sha256":["76f176188f17555b0a0c0c9cb22750ffb21357b26999c285ed843c83205b986e","76f176188f17555b0a0c0c9cb22750ffb21357b26999c285ed843c83205b986e"],"public":{"1":"我投5号","2":"我投3号","3":"我投5号","4":"我投3号","5":"我投1号","6":"我投5号"}}
+      ],
+      "revealed": {
+        "undercover": [
+          5
+        ],
+        "max_rounds": 6
+      }
+    }
+  ]
 }
 ]

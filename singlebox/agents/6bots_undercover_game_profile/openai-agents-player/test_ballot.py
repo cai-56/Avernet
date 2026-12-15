@@ -41,6 +41,10 @@ class BallotTest(unittest.TestCase):
         pk_text, pk_clues = vote_request(parse_task(raw.replace("第 1 轮投票", "第 1 轮 PK 投票")))
         self.assertIn("PK 只能投给本轮候选", pk_text)
         self.assertEqual(pk_clues, public_clues(history))
+        two = parse_task(raw.replace("可以投：1号、2号、3号", "可以投：1号、2号"))
+        self.assertEqual(vote_request(two)[1], public_clues(history))
+        self.assertEqual(resolve_ballot('{"lead":"E1","context":"E2"}', two.choices, vote_request(two)[1]),
+                         (1, "comparison", ["E1", "E2"]))
 
     def test_ambiguous_or_overridden_private_decisions_never_pick_a_seat(self):
         clues = public_clues(HISTORY)

@@ -1,4 +1,5 @@
 """Replay the published, redacted handoffs. Records are observations, not signed BCS events."""
+import argparse
 from collections import Counter
 import hashlib
 import json
@@ -373,6 +374,10 @@ def verify_continuous(series, history):
                             speeches=3, speech_violations=0, valid_votes=3, vote_evidence=3, natural_pk=0))
 
 
+TRIPLE_DIGEST = "308dd5eac716c4521023c704c38ea3c879893b234610b63976f9aaf97eb63a57"
+OPENING_BUILD = "789bef31dd988d8dd463a4765ef4084693e96a18"
+
+
 def verify_triple(series, history, pair):
     """Recreate the six decisions from the public history available at each vote."""
     counts = _continuous(series, [*history["series"], pair], "9842616df4926c7b56a95d7c323f9dd7b1e710d7",
@@ -380,13 +385,12 @@ def verify_triple(series, history, pair):
                          dict(finished=3, sdk_strict=3, all_verbatim=3, nodes=85, traced=67, handoffs=67,
                               public_turns=67, speeches=6, speech_violations=0, valid_votes=6, vote_evidence=6,
                               natural_pk=1, pk_speeches=1, pk_votes=1, pk_cited_votes=1))
-    verify_citations(series, "308dd5eac716c4521023c704c38ea3c879893b234610b63976f9aaf97eb63a57")
+    verify_citations(series, TRIPLE_DIGEST)
     return counts
 
 
-def verify_citations(series, expected_digest):
-    """Replay only the published evidence available before each ballot."""
-    engine = runpy.run_path(str(HERE.parent / "ballot.py"))
+def public_ballots(series):
+    """Yield each SDK vote with a snapshot of only the speeches available then."""
     for table in series["tables"]:
         prior = []
         for flow in table["flows"]:
@@ -394,15 +398,29 @@ def verify_citations(series, expected_digest):
                 # Clue identifiers follow speaking order, not JSON object key order.
                 lines = [{"seat": int(s), "text": v} for s, v in sorted(flow["public"].items())]
                 prior.append(dict(speeches=lines, round=flow["round"], stage=flow["stage"]))
-                continue
-            sdk = flow.get("sdk")
-            if not sdk or "vote_evidence" not in sdk["events"]:
-                continue
-            lead, *context = sdk["refs"]
-            draft = json.dumps(dict(lead=lead, context=context[0] if context else None))
-            choices = tuple(s for s in flow["order"] if s != table["seat"])
-            decision = engine["resolve_ballot"](draft, choices, engine["public_clues"](prior))
-            require(decision == (sdk["cited_seat"], sdk["basis"], sdk["refs"]), "Wrong public citation")
+            elif flow.get("sdk"):
+                choices = tuple(s for s in flow["order"] if s != table["seat"])
+                yield table, flow, choices, prior.copy()
+
+
+def verify_citations(series, expected_digest):
+    """Replay only the published evidence available before each ballot."""
+    engine = runpy.run_path(str(HERE.parent / "ballot.py"))
+    for table, flow, choices, prior in public_ballots(series):
+        sdk = flow["sdk"]
+        if "vote_evidence" not in sdk["events"]:
+            continue
+        lead, *context = sdk["refs"]
+        draft = json.dumps(dict(lead=lead, context=context[0] if context else None))
+        clues = engine["public_clues"](prior)
+        if series["version"] == OPENING_BUILD and flow["stage"] == "regular":
+            clues = engine["opening_clues"](clues, choices, flow["round"]) or clues
+        decision = engine["resolve_ballot"](draft, choices, clues)
+        require(decision == (sdk["cited_seat"], sdk["basis"], sdk["refs"]), "Wrong public citation")
+    verify_snapshot(series, expected_digest)
+
+
+def verify_snapshot(series, expected_digest):
     # Pin exact observations too, including equivalent changes to both sides of a handoff.
     raw = json.dumps(series, sort_keys=True, separators=(",", ":")).encode()
     require(hashlib.sha256(raw).hexdigest() == expected_digest,
@@ -414,6 +432,8 @@ VOTE_BUILDS = (
      "a23810b6a8706c55aaed17166272a2b5302761073bb3bc86456deffbe793bfcf"),
     ("0063a2f3257859fbaa11b7b5319593e01c280bdb", ("7ed2103b", "894ac2ad", "c1516f6a"),
      "fac84d5368f38cb92b9092e4827081e2dc9fb812c3fc7c4dffa04531a7bdb855"),
+    (OPENING_BUILD, ("012ddd01", "c11bc05d", "09e8ca6b"),
+     "6d19f13b296af25f6a2078b04e9eafec779855f97183866e59d628dce2feaca7"),
 )
 
 
@@ -440,7 +460,44 @@ def verify_vote_games(batches, earlier):
     return outputs
 
 
+def render_spectator(html, batches):
+    """Refresh the offline viewer from checked public fields only."""
+    public_clues = runpy.run_path(str(HERE.parent / "ballot.py"))["public_clues"]
+    games = []
+    for series in batches:
+        for table in reversed(series["tables"]):
+            result = table["result"]
+            winner = "平民" if result["winner"] == "civilian" else "卧底"
+            turns = []
+            flows = table["flows"]
+            next_ref = 1
+            for speech, vote in zip(flows[::2], flows[1::2], strict=True):
+                # A fully masked line remains visible but does not consume an E number.
+                lines = dict(sorted(speech["public"].items()))
+                clues = public_clues([{"speeches": lines}])
+                refs = {c.seat: f"E{i}" for i, c in enumerate(clues.values(), next_ref)}
+                next_ref += len(refs)
+                turns.append(dict(
+                    round=speech["round"], stage=speech["stage"],
+                    speeches=[[int(s), text, refs.get(int(s))] for s, text in lines.items()],
+                    ballots=[[int(s), 0 if v == "abstain" else v] for s, v in vote["counted"].items()],
+                    out=None if vote["tie"] else vote["eliminated"], tied=vote["tie"],
+                    refs=vote.get("sdk", {}).get("refs")))
+            games.append(dict(source=table["session"], build=series["version"][:8], worker=table["seat"],
+                              result=f"原桌{winner}获胜。", undercover=result["published_undercover"], rounds=turns))
+    opening = '<script type="application/json" id="matches">'
+    require(html.count(opening) == 1, "Expected one spectator data block")
+    before, tail = html.split(opening)
+    _, closing, after = tail.partition("</script>")
+    require(closing, "Unclosed spectator data block")
+    lines = [json.dumps(game, ensure_ascii=False, separators=(",", ":")).replace("<", r"\u003c") for game in games]
+    return before + opening + "[\n    " + ",\n    ".join(lines) + "\n  ]" + closing + after
+
+
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--refresh-spectator", action="store_true", help="Update spectator.html after verification")
+    args = parser.parse_args()
     data = json.loads((HERE / "stock-archive.json").read_text(encoding="utf-8"))
     summary = verify(data)
     print("222fddd0 (prior build, published counts only)", [r["counts"] for r in data["prior_pk"]["tallies"]])
@@ -453,6 +510,10 @@ if __name__ == "__main__":
     batches = json.loads((HERE / "stock-votes.json").read_text(encoding="utf-8"))
     for group, counts in zip(batches, verify_vote_games(batches, [*data["series"], pair, triple])):
         print(group["version"][:8], "voting", json.dumps(counts, sort_keys=True))
+    if args.refresh_spectator:
+        viewer = HERE.parent / "spectator.html"
+        updated = render_spectator(viewer.read_text(encoding="utf-8"), [triple, *batches])
+        viewer.write_text(updated, encoding="utf-8", newline="\n")
     for table in triple["tables"]:
         for flow in table["flows"]:
             if flow["kind"] == "vote":

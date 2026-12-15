@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+from collections import defaultdict
 from dataclasses import replace
 import hashlib
 import importlib.util
@@ -15,7 +16,7 @@ import time
 
 PLAYER_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PLAYER_DIR))
-from ballot import public_clues, resolve_ballot, unique_fields
+from ballot import opening_clues, public_clues, resolve_ballot, unique_fields
 from player import AgentsPlayer, node_input, parse_task
 
 
@@ -133,47 +134,84 @@ def outcome(row):
 RESULTS = Path(__file__).with_name("vote-results.jsonl")
 
 
+def trial_inputs():
+    """Index by case and orientation so new runs never depend on line offsets."""
+    from evidence.verify_archive import TRIPLE_DIGEST, VOTE_BUILDS, public_ballots, verify_snapshot
+
+    for name, swapped, card, choices, pk, turns, target in pairs():
+        text = envelope(card, choices, pk, turns)
+        history = node_input(parse_task(text))["history"]
+        digest = hashlib.sha256(text.encode()).hexdigest()
+        yield (name, swapped), (digest, target, choices, pk, public_clues(history), turns[-1][0])
+
+    # Public games have no published card. Audit citations and eligibility, not a guessed input hash.
+    base = RESULTS.parent
+    triple = json.loads((base / "stock-dec15.json").read_text(encoding="utf-8"))
+    batches = json.loads((base / "stock-votes.json").read_text(encoding="utf-8"))
+    digests = [TRIPLE_DIGEST, *(digest for _, _, digest in VOTE_BUILDS)]
+    for series, digest in zip([triple, *batches], digests, strict=True):
+        verify_snapshot(series, digest)
+        for table, flow, choices, history in public_ballots(series):
+            name = f"{table['session']}/{flow['round']}/{flow['stage']}"
+            spy = table["result"]["published_undercover"]
+            target = spy if spy in choices else None
+            yield (name, None), (None, target, choices, flow["stage"] == "pk", public_clues(history), flow["round"])
+
+
+def score_run(group, version, rows, samples):
+    paired = "swapped" in rows[0]
+    hits, times, retries, abstentions = [], [], [], 0
+    for i, row in enumerate(rows):
+        key = row["case"], row.get("swapped")
+        if key not in samples or paired != ("swapped" in row):
+            raise ValueError("Unknown ballot input")
+        if paired and (key[1] is not bool(i % 2) or i % 2 and key[0] != rows[i - 1]["case"]):
+            raise ValueError("Unmatched ballot pair")
+        digest, target, choices, pk, clues, number = samples[key]
+        if row.get("input") != digest or row["target"] != target:
+            raise ValueError("Ballot input or eligibility changed")
+        vote = row["runs"][group][version]
+        times.append(vote["ms"])
+        retries.extend(vote["retry"])
+        if "abstain" in vote:
+            if pk or "seat" in vote or "refs" in vote:
+                raise ValueError("Unexpected abstention")
+            abstentions += 1
+            hit = False
+        else:
+            lead, *context = vote["refs"]
+            draft = json.dumps(dict(lead=lead, context=context[0] if context else None))
+            if version == "G" and not pk:
+                clues = opening_clues(clues, choices, number) or clues
+            decision = resolve_ballot(draft, choices, clues)
+            if decision != (vote["seat"], vote["basis"], vote["refs"]):
+                raise ValueError("Unverified vote or citation")
+            hit = decision[0] == target
+        if target is not None:
+            hits.append(hit)
+    result = dict(group=group, version=version, votes=len(rows), eligible=len(hits), hits=sum(hits),
+                  cited=len(rows) - abstentions, abstentions=abstentions, retries=len(retries), median_ms=median(times))
+    if paired:
+        both = sum(a and b for a, b in zip(hits[::2], hits[1::2], strict=True))
+        result.update(both=both, neither=len(hits) // 2 - sum(hits) + both)
+    return result
+
+
 def verify_results(source=RESULTS):
-    """Rebuild each prompt and vote, counting abstentions as misses."""
+    """Rebuild paired inputs and closed-game decisions, counting abstentions as misses."""
     rows = [json.loads(line, object_pairs_hook=unique_fields) for line in source.read_text(encoding="utf-8").splitlines()]
-    samples = list(pairs())
-    if len(rows) != 60 or len(samples) != len(rows):
+    samples = dict(trial_inputs())
+    groups = defaultdict(list)
+    for row in rows:
+        for name in row["runs"]:
+            groups[name].append(row)
+    recorded = {(r["case"], r["swapped"]) for r in rows if "swapped" in r}
+    if recorded != {key for key in samples if key[1] is not None}:
         raise ValueError("Incomplete paired replay")
-    summaries = []
-    for group, start, end, versions in (("development", 0, 24, "ABCDE"), ("independent", 24, 36, "ADE"),
-                                        ("reversal", 36, 44, "ADE"), ("second", 44, 60, "ADE")):
-        for version in versions:
-            hits, times, retries, abstentions = [], [], [], 0
-            for i in range(start, end):
-                name, swapped, card, choices, pk, turns, target = samples[i]
-                text = envelope(card, choices, pk, turns)
-                row = rows[i]
-                if (row["case"] != name or row["swapped"] is not swapped or row["target"] != target
-                        or row["input"] != hashlib.sha256(text.encode()).hexdigest()):
-                    raise ValueError("Paired input changed")
-                vote = row[version]
-                times.append(vote["ms"])
-                retries.extend(vote["retry"])
-                if "abstain" in vote:
-                    if pk or "seat" in vote or "refs" in vote:
-                        raise ValueError("Unexpected abstention")
-                    abstentions += 1
-                    hits.append(False)
-                    continue
-                lead, *context = vote["refs"]
-                draft = json.dumps(dict(lead=lead, context=context[0] if context else None))
-                clues = public_clues(node_input(parse_task(text))["history"])
-                decision = resolve_ballot(draft, choices, clues)
-                if decision != (vote["seat"], vote["basis"], vote["refs"]):
-                    raise ValueError("Unverified vote or citation")
-                hits.append(decision[0] == target)
-            both = sum(a and b for a, b in zip(hits[::2], hits[1::2]))
-            summaries.append(dict(group=group, version=version, votes=len(hits), hits=sum(hits),
-                                  cited=len(hits) - abstentions, abstentions=abstentions,
-                                  both=both, neither=len(hits) // 2 - sum(hits) + both,
-                                  retries=len(retries), median_ms=median(times)))
+    summaries = [score_run(name, version, batch, samples) for name, batch in groups.items()
+                 for version in sorted(batch[0]["runs"][name])]
     raw = json.dumps(rows, sort_keys=True, separators=(",", ":")).encode()
-    if hashlib.sha256(raw).hexdigest() != "6fde1df5952985836a995ab9dfa77477df9484e4c1a52e1c15523b1216c849c7":
+    if hashlib.sha256(raw).hexdigest() != "5c204f8a835ccf5d08b1b7a93c0753d4febd29df88c4f9cb694c04ed6683235c":
         raise ValueError("Published observations changed")
     return summaries
 

@@ -13,7 +13,7 @@ import re
 import time
 from typing import TYPE_CHECKING
 
-from ballot import (Clue, ballot_instructions, first_turn_vote, public_clues, resolve_ballot,
+from ballot import (Clue, ballot_instructions, first_turn_vote, opening_clues, public_clues, resolve_ballot,
                     sparse_turn, speech_fingerprint)
 
 # The wire and rule tests use the same parser without installing a model client.
@@ -326,12 +326,11 @@ def vote_request(task: GameTask) -> tuple[str, dict[str, Clue]]:
     """Index only the published speech history in the vote node's Input."""
     public = node_input(task)
     clues = public_clues(public.get("history"))
-    eligible = {ref: clue for ref, clue in clues.items() if clue.seat in task.choices}
-    # Preserve the public reference numbers. The first turn has no prior claims to compare.
-    if (task.allow_abstain and task.word and type(public.get("round")) is int and public["round"] == 1
-            and len({c.seat for c in eligible.values()}) >= 3
-            and all(c.turn == "1.regular" for c in clues.values())):
-        return first_turn_vote(task.word, eligible), eligible
+    if task.allow_abstain and task.word:
+        opening = opening_clues(clues, task.choices, public.get("round"))
+        if opening:
+            return first_turn_vote(task.word, opening), opening
+    eligible = any(c.seat in task.choices for c in clues.values())
     if eligible and sparse_turn(clues):
         return f"给定的物品或概念是【{task.word}】。\n" + ballot_instructions(clues, task.choices), clues
 
