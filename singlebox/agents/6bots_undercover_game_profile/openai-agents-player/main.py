@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 from agents import set_tracing_disabled
 from openai import APIStatusError, AsyncOpenAI
-from websockets.asyncio.client import connect
+from websockets.asyncio.client import connect, process_exception
 from websockets.exceptions import ConnectionClosed, InvalidHandshake
 
 from bcn import BotConnection, HandshakeError, RunHistory, audit
@@ -153,7 +153,9 @@ async def run(config: Settings) -> None:
                 if str(error) != "already_connected":
                     raise
                 audit("reconnect", reason="already_connected", delay_seconds=delay)
-            except (OSError, ConnectionClosed, asyncio.TimeoutError) as error:
+            except (OSError, ConnectionClosed, InvalidHandshake, asyncio.TimeoutError) as error:
+                if isinstance(error, InvalidHandshake) and process_exception(error) is not None:
+                    raise
                 if isinstance(error, ConnectionClosed):
                     delay = 1
                 audit("reconnect", reason=type(error).__name__, delay_seconds=delay)

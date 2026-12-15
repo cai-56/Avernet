@@ -202,6 +202,52 @@ class RunTest(unittest.IsolatedAsyncioTestCase):
         await peer.pending["waiting"].job
         self.assertEqual([event["runId"] for event in terminals(socket)], ["waiting"])
 
+    async def test_abort_waiting_on_a_failed_writer_can_only_replay_cancellation(self):
+        class FailedWriter(Socket):
+            async def send(self, message):
+                if json.loads(message).get("id") == "busy":
+                    await release.wait()
+                    raise ConnectionError
+                await super().send(message)
+
+        async def stalled(*_):
+            await asyncio.Future()
+
+        for retry in ("abort", "send"):
+            with self.subTest(retry=retry):
+                release = asyncio.Event()
+                history, old, new = OrderedDict(), FailedWriter(), Socket()
+                bot = BotConnection(old, BOT, stalled, history)
+                await bot.handle(send_task("queued", VOTE))
+                job = bot.pending["queued"].job
+                writer = asyncio.create_task(bot.response("busy", {}))
+                blocked = asyncio.create_task(bot.handle(abort_task("queued")))
+                await asyncio.sleep(0)
+                self.assertFalse(blocked.done())
+                release.set()
+                with self.assertRaises(ConnectionError):
+                    await writer
+                await asyncio.gather(job, return_exceptions=True)
+                with self.assertRaises(ConnectionError):
+                    await blocked
+                self.assertFalse(terminals(old))
+                peer = BotConnection(new, BOT, self.fail, history)
+                await peer.handle(abort_task("queued", "other:session"))
+                self.assertEqual(new.sent[-1]["error"]["code"], "SCOPE_MISMATCH")
+                if retry == "send":
+                    await peer.handle(send_task("queued", SPEECH))
+                    self.assertFalse(new.sent[-1]["ok"])
+                    await peer.handle(send_task("queued", VOTE))
+                else:
+                    await peer.handle(abort_task("queued"))
+                    self.assertTrue(new.sent[-1]["payload"]["aborted"])
+                await peer.handle(send_task("queued", VOTE))
+                await peer.handle(abort_task("queued"))
+                self.assertFalse(new.sent[-1]["payload"]["aborted"])
+                self.assertFalse(peer.pending)
+                self.assertEqual([(row["runId"], row["state"]) for row in terminals(new)],
+                                 [("queued", "aborted")])
+
     async def test_abort_refreshes_the_history_of_an_interrupted_run(self):
         async def decide(task, session, audit):
             return "我投2号"

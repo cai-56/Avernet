@@ -89,10 +89,11 @@ class Interrupted:
     deadline: float
     digest: bytes
     accepted: bool
+    cancelled: bool = False
 
 
 # A session string seals a run once a terminal write has started. Only an
-# interrupted, unwritten run can be resumed by an explicit server redelivery.
+# unwritten run can resume. A queued cancellation can only emit "aborted".
 RunHistory = OrderedDict[str, str | Interrupted]
 
 
@@ -218,8 +219,7 @@ class BotConnection:
             raise InvalidTask("invalid_timeout")
         started = time.monotonic()
         if lost and started >= lost.deadline:
-            self.history[run_id] = session
-            self.history.move_to_end(run_id)
+            # Keep the deadline: a second retry must not turn TIMEOUT into an ACK.
             await self.error(request_id, "TIMEOUT", "original run expired during disconnect")
             return
         message = params.get("message")
@@ -242,6 +242,10 @@ class BotConnection:
         if lost:
             if digest != lost.digest:
                 raise InvalidTask("redelivery_task_mismatch")
+            if lost.cancelled:
+                await self.response(request_id, {"run_id": run_id})
+                await self._write_abort(lost)
+                return
             timeout = min(timeout, lost.deadline - started)
         game_task = replace(parse_task(text), deadline=started + timeout)
         run = Run(run_id, session, game_task, timeout, started, digest, bool(lost and lost.accepted))
@@ -261,10 +265,12 @@ class BotConnection:
             return False
         del self.pending[run.id]
         run.outcome = outcome
-        if outcome == "disconnected":
+        if outcome in {"disconnected", "aborted"}:
             self.history[run.id] = Interrupted(run.id, run.session, run.node, run.started,
-                                               run.started + run.timeout, run.digest, run.accepted)
-            audit("interrupted", session_id=run.session, run_id=run.id, node=run.node)
+                                               run.started + run.timeout, run.digest, run.accepted,
+                                               cancelled=outcome == "aborted")
+            if outcome == "disconnected":
+                audit("interrupted", session_id=run.session, run_id=run.id, node=run.node)
         else:
             self.history[run.id] = run.session
         if len(self.history) > 1024:
@@ -301,19 +307,27 @@ class BotConnection:
             await self.error(request_id, "RUN_NOT_FOUND", "run is unknown")
         elif known_session != session:
             await self.error(request_id, "SCOPE_MISMATCH", "run belongs to another session")
-        elif run is None:
+        elif run is None or (isinstance(run, Interrupted) and time.monotonic() >= run.deadline):
             await self.response(request_id, {"aborted": False, "aborted_run_ids": []})
         else:
             if isinstance(run, Interrupted):
-                self.history[run.id] = run.session
+                self.history[run.id] = replace(run, cancelled=True)
                 self.history.move_to_end(run.id)
             else:
                 self.claim(run, "aborted")
                 if run.job is not None:
                     run.job.cancel()
-            async with self.sending:
-                await self._run_event_locked(run, "aborted", stopReason="aborted")
+            await self._write_abort(run)
             await self.response(request_id, {"aborted": True, "aborted_run_ids": [run_id]})
+
+    async def _write_abort(self, run: Run | Interrupted) -> None:
+        # Suppress the model immediately, but seal delivery only at the send
+        # boundary. A dead socket or cancellation while queued never wrote it.
+        async with self.sending:
+            if self.connection_lost.is_set():
+                raise ConnectionError("BCN connection lost before cancellation")
+            self.history[run.id] = run.session
+            await self._run_event_locked(run, "aborted", stopReason="aborted")
 
     async def respond(self, run: Run) -> None:
         decision = None

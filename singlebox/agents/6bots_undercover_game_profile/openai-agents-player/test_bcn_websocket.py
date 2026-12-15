@@ -7,6 +7,9 @@ import unittest
 from unittest.mock import patch
 
 from websockets.asyncio.server import serve
+from websockets.datastructures import Headers
+from websockets.exceptions import InvalidStatus
+from websockets.http11 import Response
 
 from main import Settings, run
 from test_player import BOT, SESSION, VOTE, abort_task, pk_task, send_task
@@ -80,6 +83,16 @@ class WebSocketTest(unittest.IsolatedAsyncioTestCase):
             (run_id, SESSION, "final", "我投2号"),
         )
 
+    async def test_retry_temporary_upgrade_failure_but_stop_on_auth_rejection(self):
+        config = Settings("ws://127.0.0.1", BOT, "fixture", "fixture", None, "fixture")
+        errors = [InvalidStatus(Response(code, "fixture", Headers())) for code in (503, 401)]
+        with patch("main.connect", side_effect=errors) as connect, patch("main.asyncio.sleep") as sleep:
+            with self.assertRaises(InvalidStatus) as exc:
+                await run(config)
+        self.assertEqual(exc.exception.response.status_code, 401)
+        self.assertEqual(connect.call_count, 2)
+        sleep.assert_awaited_once_with(1)
+
     async def test_unfinished_vote_can_resume_with_original_deadline(self):
         await self.interrupt_vote("resume")
 
@@ -124,8 +137,9 @@ class WebSocketTest(unittest.IsolatedAsyncioTestCase):
         elif action == "expired":
             with patch("bcn.time", wraps=time) as clock:
                 clock.monotonic.return_value = deadlines[0] + 1
-                await second.send(json.dumps(send_task(action, VOTE)))
-                self.assertEqual((await self.read_frame(second))["error"]["code"], "TIMEOUT")
+                for _ in range(2):
+                    await second.send(json.dumps(send_task(action, VOTE)))
+                    self.assertEqual((await self.read_frame(second))["error"]["code"], "TIMEOUT")
                 await second.send(json.dumps(abort_task(action)))
                 self.assertFalse((await self.read_frame(second))["payload"]["aborted"])
         else:
