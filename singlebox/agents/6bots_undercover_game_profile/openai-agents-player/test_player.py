@@ -231,6 +231,7 @@ class RunTest(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(ConnectionError):
                     await blocked
                 self.assertFalse(terminals(old))
+                history.update((str(i), SESSION) for i in range(1023))
                 peer = BotConnection(new, BOT, self.fail, history)
                 await peer.handle(abort_task("queued", "other:session"))
                 self.assertEqual(new.sent[-1]["error"]["code"], "SCOPE_MISMATCH")
@@ -241,6 +242,8 @@ class RunTest(unittest.IsolatedAsyncioTestCase):
                 else:
                     await peer.handle(abort_task("queued"))
                     self.assertTrue(new.sent[-1]["payload"]["aborted"])
+                self.assertEqual(next(reversed(history)), "queued")
+                self.assertEqual(len(history), 1024)
                 await peer.handle(send_task("queued", VOTE))
                 await peer.handle(abort_task("queued"))
                 self.assertFalse(new.sent[-1]["payload"]["aborted"])

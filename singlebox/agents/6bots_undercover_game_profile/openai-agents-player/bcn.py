@@ -259,6 +259,12 @@ class BotConnection:
         run.job.add_done_callback(self.writers.discard)
         run.job.add_done_callback(self.consume_job)
 
+    def _remember(self, run_id: str, record: str | Interrupted) -> None:
+        self.history[run_id] = record
+        self.history.move_to_end(run_id)
+        if len(self.history) > 1024:
+            self.history.popitem(last=False)
+
     def claim(self, run: Run, outcome: str) -> bool:
         # No suspension here. Abort and model completion cannot both claim the run.
         if self.pending.get(run.id) is not run:
@@ -266,15 +272,13 @@ class BotConnection:
         del self.pending[run.id]
         run.outcome = outcome
         if outcome in {"disconnected", "aborted"}:
-            self.history[run.id] = Interrupted(run.id, run.session, run.node, run.started,
+            self._remember(run.id, Interrupted(run.id, run.session, run.node, run.started,
                                                run.started + run.timeout, run.digest, run.accepted,
-                                               cancelled=outcome == "aborted")
+                                               cancelled=outcome == "aborted"))
             if outcome == "disconnected":
                 audit("interrupted", session_id=run.session, run_id=run.id, node=run.node)
         else:
-            self.history[run.id] = run.session
-        if len(self.history) > 1024:
-            self.history.popitem(last=False)
+            self._remember(run.id, run.session)
         return True
 
     async def _run_event_locked(self, run: Run | Interrupted, state: str, *, decision: dict | None = None, **fields) -> None:
@@ -311,8 +315,7 @@ class BotConnection:
             await self.response(request_id, {"aborted": False, "aborted_run_ids": []})
         else:
             if isinstance(run, Interrupted):
-                self.history[run.id] = replace(run, cancelled=True)
-                self.history.move_to_end(run.id)
+                self._remember(run.id, replace(run, cancelled=True))
             else:
                 self.claim(run, "aborted")
                 if run.job is not None:
@@ -326,7 +329,7 @@ class BotConnection:
         async with self.sending:
             if self.connection_lost.is_set():
                 raise ConnectionError("BCN connection lost before cancellation")
-            self.history[run.id] = run.session
+            self._remember(run.id, run.session)
             await self._run_event_locked(run, "aborted", stopReason="aborted")
 
     async def respond(self, run: Run) -> None:
