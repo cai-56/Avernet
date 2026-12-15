@@ -20,7 +20,7 @@
           "restored": true,
           "bcs": "completed",
           "phase": "FINISHED",
-          "actions": {"speeches": 2, "speech_violations": 0, "valid_votes": 2, "abstentions": 0, "invalid_votes": 0},
+          "actions": {"speeches":2,"speech_violations":0,"valid_votes":2,"abstentions":0,"invalid_votes":0},
           "sdk_strict": true,
           "result": {
             "session_suffix": "47fab1ee",
@@ -37,118 +37,10 @@
           "announced": true,
           "format_hints": [],
           "flows": [
-            {
-              "run": "sm-aa87c54a-2939-423f-9e1a-85727c390357",
-              "kind": "speak",
-              "round": 1,
-              "stage": "regular",
-              "render": 1,
-              "time": 1797229726733,
-              "nodes": ["collect", "speak_1", "speak_2", "speak_3", "speak_4", "speak_5", "speak_6"],
-              "completed": 7,
-              "done": true,
-              "args": 1,
-              "parents_verified": [1, 2, 3, 4, 5, 6],
-              "archive_verified": [1, 2, 3, 4, 5, 6],
-              "changed": [],
-              "wrapped": [],
-              "violations": [],
-              "lengths": {"1": [16, 16], "2": [15, 15], "3": [13, 13], "4": [15, 15], "5": [13, 13], "6": [14, 14]},
-              "sdk": {
-                "delivery": "smnode-sm-aa87c54a-2939-423f-9e1a-85727c390357-speak_4-0",
-                "events": ["accepted", "final"],
-                "elapsed_ms": 2572,
-                "source_violation": false
-              }
-            },
-            {
-              "run": "sm-97cf2071-b88c-4f88-97f4-efbc41ea7b3c",
-              "kind": "vote",
-              "round": 1,
-              "stage": "regular",
-              "render": 1,
-              "time": 1797229913776,
-              "nodes": ["tally", "vote_1", "vote_2", "vote_3", "vote_4", "vote_5", "vote_6", "vote_start"],
-              "completed": 8,
-              "done": true,
-              "args": 1,
-              "parents_verified": [1, 2, 3, 4, 5, 6],
-              "archive_verified": [1, 2, 3, 4, 5, 6],
-              "changed": [],
-              "wrapped": [],
-              "violations": [],
-              "original": {"1": 5, "2": 5, "3": 5, "4": 5, "5": 2, "6": 5},
-              "counted": {"1": 5, "2": 5, "3": 5, "4": 5, "5": 2, "6": 5},
-              "parsed": [1, 2, 3, 4, 5, 6],
-              "counts": {"5": 5, "2": 1},
-              "eliminated": 5,
-              "tie": false,
-              "order": [1, 2, 3, 4, 5, 6],
-              "pending": false,
-              "sdk": {
-                "delivery": "smnode-sm-97cf2071-b88c-4f88-97f4-efbc41ea7b3c-vote_4-0",
-                "events": ["accepted", "vote_reasoning_retry", "draft_rejected", "vote_evidence", "final"],
-                "elapsed_ms": 12148,
-                "ballot": "我投5号",
-                "cited_seat": 5
-              }
-            },
-            {
-              "run": "sm-e915b263-da90-4efd-bbda-c69a3e179613",
-              "kind": "speak",
-              "round": 2,
-              "stage": "regular",
-              "render": 1,
-              "time": 1797229963721,
-              "nodes": ["collect", "speak_1", "speak_2", "speak_3", "speak_4", "speak_6"],
-              "completed": 6,
-              "done": true,
-              "args": 1,
-              "parents_verified": [1, 2, 3, 4, 6],
-              "archive_verified": [1, 2, 3, 4, 6],
-              "changed": [],
-              "wrapped": [],
-              "violations": [],
-              "lengths": {"1": [17, 17], "2": [15, 15], "3": [15, 15], "4": [15, 15], "6": [16, 16]},
-              "sdk": {
-                "delivery": "smnode-sm-e915b263-da90-4efd-bbda-c69a3e179613-speak_4-0",
-                "events": ["accepted", "final"],
-                "elapsed_ms": 2409,
-                "source_violation": false
-              }
-            },
-            {
-              "run": "sm-94612829-bb9a-4d1a-9c09-fe6c80c47f80",
-              "kind": "vote",
-              "round": 2,
-              "stage": "regular",
-              "render": 1,
-              "time": 1797230042078,
-              "nodes": ["tally", "vote_1", "vote_2", "vote_3", "vote_4", "vote_6", "vote_start"],
-              "completed": 7,
-              "done": true,
-              "args": 1,
-              "parents_verified": [1, 2, 3, 4, 6],
-              "archive_verified": [1, 2, 3, 4, 6],
-              "changed": [],
-              "wrapped": [],
-              "violations": [],
-              "original": {"1": 2, "2": 6, "3": 1, "4": 1, "6": 1},
-              "counted": {"1": 2, "2": 6, "3": 1, "4": 1, "6": 1},
-              "parsed": [1, 2, 3, 4, 6],
-              "counts": {"2": 1, "6": 1, "1": 3},
-              "eliminated": 1,
-              "tie": false,
-              "order": [1, 2, 3, 4, 6],
-              "pending": false,
-              "sdk": {
-                "delivery": "smnode-sm-94612829-bb9a-4d1a-9c09-fe6c80c47f80-vote_4-0",
-                "events": ["accepted", "vote_reasoning_retry", "draft_rejected", "vote_evidence", "final"],
-                "elapsed_ms": 12740,
-                "ballot": "我投1号",
-                "cited_seat": 1
-              }
-            }
+            {"run":"sm-aa87c54a-2939-423f-9e1a-85727c390357","kind":"speak","round":1,"stage":"regular","render":1,"time":1797229726733,"nodes":["collect","speak_1","speak_2","speak_3","speak_4","speak_5","speak_6"],"completed":7,"done":true,"args":1,"parents_verified":[1,2,3,4,5,6],"archive_verified":[1,2,3,4,5,6],"changed":[],"wrapped":[],"violations":[],"lengths":{"1":[16,16],"2":[15,15],"3":[13,13],"4":[15,15],"5":[13,13],"6":[14,14]},"sdk":{"delivery":"smnode-sm-aa87c54a-2939-423f-9e1a-85727c390357-speak_4-0","events":["accepted","final"],"elapsed_ms":2572,"source_violation":false}},
+            {"run":"sm-97cf2071-b88c-4f88-97f4-efbc41ea7b3c","kind":"vote","round":1,"stage":"regular","render":1,"time":1797229913776,"nodes":["tally","vote_1","vote_2","vote_3","vote_4","vote_5","vote_6","vote_start"],"completed":8,"done":true,"args":1,"parents_verified":[1,2,3,4,5,6],"archive_verified":[1,2,3,4,5,6],"changed":[],"wrapped":[],"violations":[],"original":{"1":5,"2":5,"3":5,"4":5,"5":2,"6":5},"counted":{"1":5,"2":5,"3":5,"4":5,"5":2,"6":5},"parsed":[1,2,3,4,5,6],"counts":{"5":5,"2":1},"eliminated":5,"tie":false,"order":[1,2,3,4,5,6],"pending":false,"sdk":{"delivery":"smnode-sm-97cf2071-b88c-4f88-97f4-efbc41ea7b3c-vote_4-0","events":["accepted","vote_reasoning_retry","draft_rejected","vote_evidence","final"],"elapsed_ms":12148,"ballot":"我投5号","cited_seat":5}},
+            {"run":"sm-e915b263-da90-4efd-bbda-c69a3e179613","kind":"speak","round":2,"stage":"regular","render":1,"time":1797229963721,"nodes":["collect","speak_1","speak_2","speak_3","speak_4","speak_6"],"completed":6,"done":true,"args":1,"parents_verified":[1,2,3,4,6],"archive_verified":[1,2,3,4,6],"changed":[],"wrapped":[],"violations":[],"lengths":{"1":[17,17],"2":[15,15],"3":[15,15],"4":[15,15],"6":[16,16]},"sdk":{"delivery":"smnode-sm-e915b263-da90-4efd-bbda-c69a3e179613-speak_4-0","events":["accepted","final"],"elapsed_ms":2409,"source_violation":false}},
+            {"run":"sm-94612829-bb9a-4d1a-9c09-fe6c80c47f80","kind":"vote","round":2,"stage":"regular","render":1,"time":1797230042078,"nodes":["tally","vote_1","vote_2","vote_3","vote_4","vote_6","vote_start"],"completed":7,"done":true,"args":1,"parents_verified":[1,2,3,4,6],"archive_verified":[1,2,3,4,6],"changed":[],"wrapped":[],"violations":[],"original":{"1":2,"2":6,"3":1,"4":1,"6":1},"counted":{"1":2,"2":6,"3":1,"4":1,"6":1},"parsed":[1,2,3,4,6],"counts":{"2":1,"6":1,"1":3},"eliminated":1,"tie":false,"order":[1,2,3,4,6],"pending":false,"sdk":{"delivery":"smnode-sm-94612829-bb9a-4d1a-9c09-fe6c80c47f80-vote_4-0","events":["accepted","vote_reasoning_retry","draft_rejected","vote_evidence","final"],"elapsed_ms":12740,"ballot":"我投1号","cited_seat":1}}
           ]
         },
         {
@@ -164,7 +56,7 @@
           "restored": true,
           "bcs": "completed",
           "phase": "FINISHED",
-          "actions": {"speeches": 1, "speech_violations": 1, "valid_votes": 1, "abstentions": 0, "invalid_votes": 0},
+          "actions": {"speeches":1,"speech_violations":1,"valid_votes":1,"abstentions":0,"invalid_votes":0},
           "sdk_strict": false,
           "result": {
             "session_suffix": "db1fdb13",
@@ -181,62 +73,8 @@
           "announced": true,
           "format_hints": [],
           "flows": [
-            {
-              "run": "sm-23ccee8a-ffa5-4ead-bb26-dc85995cb49b",
-              "kind": "speak",
-              "round": 1,
-              "stage": "regular",
-              "render": 1,
-              "time": 1797230240546,
-              "nodes": ["collect", "speak_1", "speak_2", "speak_3", "speak_4", "speak_5", "speak_6"],
-              "completed": 7,
-              "done": true,
-              "args": 1,
-              "parents_verified": [1, 2, 3, 4, 5, 6],
-              "archive_verified": [1, 2, 3, 4, 5, 6],
-              "changed": [1, 2, 3, 4, 5, 6],
-              "wrapped": [1, 2, 3, 4, 5, 6],
-              "violations": [1, 2, 3, 4, 5, 6],
-              "lengths": {"1": [14, 47], "2": [12, 46], "3": [13, 47], "4": [13, 43], "5": [16, 49], "6": [15, 48]},
-              "sdk": {
-                "delivery": "smnode-sm-23ccee8a-ffa5-4ead-bb26-dc85995cb49b-speak_6-0",
-                "events": ["accepted", "final"],
-                "elapsed_ms": 2344,
-                "source_violation": false
-              }
-            },
-            {
-              "run": "sm-c9242da6-ae0b-4b02-aca8-3ccff15b30df",
-              "kind": "vote",
-              "round": 1,
-              "stage": "regular",
-              "render": 1,
-              "time": 1797230443477,
-              "nodes": ["tally", "vote_1", "vote_2", "vote_3", "vote_4", "vote_5", "vote_6", "vote_start"],
-              "completed": 8,
-              "done": true,
-              "args": 1,
-              "parents_verified": [1, 2, 3, 4, 5, 6],
-              "archive_verified": [1, 2, 3, 4, 5, 6],
-              "changed": [],
-              "wrapped": [],
-              "violations": [],
-              "original": {"1": 4, "2": 4, "3": 4, "4": 5, "5": 4, "6": 4},
-              "counted": {"1": 4, "2": 4, "3": 4, "4": 5, "5": 4, "6": 4},
-              "parsed": [1, 2, 3, 4, 5, 6],
-              "counts": {"4": 5, "5": 1},
-              "eliminated": 4,
-              "tie": false,
-              "order": [1, 2, 3, 4, 5, 6],
-              "pending": false,
-              "sdk": {
-                "delivery": "smnode-sm-c9242da6-ae0b-4b02-aca8-3ccff15b30df-vote_6-0",
-                "events": ["accepted", "vote_reasoning_retry", "draft_rejected", "vote_evidence", "final"],
-                "elapsed_ms": 12715,
-                "ballot": "我投4号",
-                "cited_seat": 4
-              }
-            }
+            {"run":"sm-23ccee8a-ffa5-4ead-bb26-dc85995cb49b","kind":"speak","round":1,"stage":"regular","render":1,"time":1797230240546,"nodes":["collect","speak_1","speak_2","speak_3","speak_4","speak_5","speak_6"],"completed":7,"done":true,"args":1,"parents_verified":[1,2,3,4,5,6],"archive_verified":[1,2,3,4,5,6],"changed":[1,2,3,4,5,6],"wrapped":[1,2,3,4,5,6],"violations":[1,2,3,4,5,6],"lengths":{"1":[14,47],"2":[12,46],"3":[13,47],"4":[13,43],"5":[16,49],"6":[15,48]},"sdk":{"delivery":"smnode-sm-23ccee8a-ffa5-4ead-bb26-dc85995cb49b-speak_6-0","events":["accepted","final"],"elapsed_ms":2344,"source_violation":false}},
+            {"run":"sm-c9242da6-ae0b-4b02-aca8-3ccff15b30df","kind":"vote","round":1,"stage":"regular","render":1,"time":1797230443477,"nodes":["tally","vote_1","vote_2","vote_3","vote_4","vote_5","vote_6","vote_start"],"completed":8,"done":true,"args":1,"parents_verified":[1,2,3,4,5,6],"archive_verified":[1,2,3,4,5,6],"changed":[],"wrapped":[],"violations":[],"original":{"1":4,"2":4,"3":4,"4":5,"5":4,"6":4},"counted":{"1":4,"2":4,"3":4,"4":5,"5":4,"6":4},"parsed":[1,2,3,4,5,6],"counts":{"4":5,"5":1},"eliminated":4,"tie":false,"order":[1,2,3,4,5,6],"pending":false,"sdk":{"delivery":"smnode-sm-c9242da6-ae0b-4b02-aca8-3ccff15b30df-vote_6-0","events":["accepted","vote_reasoning_retry","draft_rejected","vote_evidence","final"],"elapsed_ms":12715,"ballot":"我投4号","cited_seat":4}}
           ]
         },
         {
@@ -252,7 +90,7 @@
           "restored": true,
           "bcs": "completed",
           "phase": "FINISHED",
-          "actions": {"speeches": 1, "speech_violations": 0, "valid_votes": 1, "abstentions": 0, "invalid_votes": 0},
+          "actions": {"speeches":1,"speech_violations":0,"valid_votes":1,"abstentions":0,"invalid_votes":0},
           "sdk_strict": true,
           "result": {
             "session_suffix": "8d92c8e9",
@@ -269,66 +107,12 @@
           "announced": true,
           "format_hints": [],
           "flows": [
-            {
-              "run": "sm-58599f93-31c9-4fad-bb94-1d2b98ea8b54",
-              "kind": "speak",
-              "round": 1,
-              "stage": "regular",
-              "render": 1,
-              "time": 1797230613131,
-              "nodes": ["collect", "speak_1", "speak_2", "speak_3", "speak_4", "speak_5", "speak_6"],
-              "completed": 7,
-              "done": true,
-              "args": 1,
-              "parents_verified": [1, 2, 3, 4, 5, 6],
-              "archive_verified": [1, 2, 3, 4, 5, 6],
-              "changed": [],
-              "wrapped": [],
-              "violations": [],
-              "lengths": {"1": [15, 15], "2": [15, 15], "3": [13, 13], "4": [15, 15], "5": [15, 15], "6": [17, 17]},
-              "sdk": {
-                "delivery": "smnode-sm-58599f93-31c9-4fad-bb94-1d2b98ea8b54-speak_1-0",
-                "events": ["accepted", "final"],
-                "elapsed_ms": 3300,
-                "source_violation": false
-              }
-            },
-            {
-              "run": "sm-0d7dea00-9825-4fd1-9c20-3a743f19445f",
-              "kind": "vote",
-              "round": 1,
-              "stage": "regular",
-              "render": 1,
-              "time": 1797230784132,
-              "nodes": ["tally", "vote_1", "vote_2", "vote_3", "vote_4", "vote_5", "vote_6", "vote_start"],
-              "completed": 8,
-              "done": true,
-              "args": 1,
-              "parents_verified": [1, 2, 3, 4, 5, 6],
-              "archive_verified": [1, 2, 3, 4, 5, 6],
-              "changed": [],
-              "wrapped": [],
-              "violations": [],
-              "original": {"1": 5, "2": 5, "3": 6, "4": 5, "5": 6, "6": 5},
-              "counted": {"1": 5, "2": 5, "3": 6, "4": 5, "5": 6, "6": 5},
-              "parsed": [1, 2, 3, 4, 5, 6],
-              "counts": {"5": 4, "6": 2},
-              "eliminated": 5,
-              "tie": false,
-              "order": [1, 2, 3, 4, 5, 6],
-              "pending": false,
-              "sdk": {
-                "delivery": "smnode-sm-0d7dea00-9825-4fd1-9c20-3a743f19445f-vote_1-0",
-                "events": ["accepted", "vote_reasoning_retry", "draft_rejected", "vote_evidence", "final"],
-                "elapsed_ms": 10188,
-                "ballot": "我投5号",
-                "cited_seat": 5
-              }
-            }
+            {"run":"sm-58599f93-31c9-4fad-bb94-1d2b98ea8b54","kind":"speak","round":1,"stage":"regular","render":1,"time":1797230613131,"nodes":["collect","speak_1","speak_2","speak_3","speak_4","speak_5","speak_6"],"completed":7,"done":true,"args":1,"parents_verified":[1,2,3,4,5,6],"archive_verified":[1,2,3,4,5,6],"changed":[],"wrapped":[],"violations":[],"lengths":{"1":[15,15],"2":[15,15],"3":[13,13],"4":[15,15],"5":[15,15],"6":[17,17]},"sdk":{"delivery":"smnode-sm-58599f93-31c9-4fad-bb94-1d2b98ea8b54-speak_1-0","events":["accepted","final"],"elapsed_ms":3300,"source_violation":false}},
+            {"run":"sm-0d7dea00-9825-4fd1-9c20-3a743f19445f","kind":"vote","round":1,"stage":"regular","render":1,"time":1797230784132,"nodes":["tally","vote_1","vote_2","vote_3","vote_4","vote_5","vote_6","vote_start"],"completed":8,"done":true,"args":1,"parents_verified":[1,2,3,4,5,6],"archive_verified":[1,2,3,4,5,6],"changed":[],"wrapped":[],"violations":[],"original":{"1":5,"2":5,"3":6,"4":5,"5":6,"6":5},"counted":{"1":5,"2":5,"3":6,"4":5,"5":6,"6":5},"parsed":[1,2,3,4,5,6],"counts":{"5":4,"6":2},"eliminated":5,"tie":false,"order":[1,2,3,4,5,6],"pending":false,"sdk":{"delivery":"smnode-sm-0d7dea00-9825-4fd1-9c20-3a743f19445f-vote_1-0","events":["accepted","vote_reasoning_retry","draft_rejected","vote_evidence","final"],"elapsed_ms":10188,"ballot":"我投5号","cited_seat":5}}
           ]
         },
-        {"attempt": 4, "not_started": "local_build_pin"},
-        {"attempt": 5, "not_started": "local_checkout"},
+        {"attempt":4,"not_started":"local_build_pin"},
+        {"attempt":5,"not_started":"local_checkout"},
         {
           "attempt": 6,
           "session": "c42a535a",
@@ -342,7 +126,7 @@
           "restored": true,
           "bcs": "completed",
           "phase": "FINISHED",
-          "actions": {"speeches": 1, "speech_violations": 0, "valid_votes": 1, "abstentions": 0, "invalid_votes": 0},
+          "actions": {"speeches":1,"speech_violations":0,"valid_votes":1,"abstentions":0,"invalid_votes":0},
           "sdk_strict": true,
           "result": {
             "session_suffix": "c42a535a",
@@ -359,62 +143,8 @@
           "announced": true,
           "format_hints": [],
           "flows": [
-            {
-              "run": "sm-1dcf05c3-a352-4ca3-abcc-bdb35fb91fac",
-              "kind": "speak",
-              "round": 1,
-              "stage": "regular",
-              "render": 1,
-              "time": 1797231178442,
-              "nodes": ["collect", "speak_1", "speak_2", "speak_3", "speak_4", "speak_5", "speak_6"],
-              "completed": 7,
-              "done": true,
-              "args": 1,
-              "parents_verified": [1, 2, 3, 4, 5, 6],
-              "archive_verified": [1, 2, 3, 4, 5, 6],
-              "changed": [],
-              "wrapped": [],
-              "violations": [],
-              "lengths": {"1": [20, 20], "2": [16, 16], "3": [15, 15], "4": [13, 13], "5": [15, 15], "6": [13, 13]},
-              "sdk": {
-                "delivery": "smnode-sm-1dcf05c3-a352-4ca3-abcc-bdb35fb91fac-speak_5-0",
-                "events": ["accepted", "final"],
-                "elapsed_ms": 2304,
-                "source_violation": false
-              }
-            },
-            {
-              "run": "sm-50b464dd-de03-491e-ae63-5d20d59039b1",
-              "kind": "vote",
-              "round": 1,
-              "stage": "regular",
-              "render": 1,
-              "time": 1797231433880,
-              "nodes": ["tally", "vote_1", "vote_2", "vote_3", "vote_4", "vote_5", "vote_6", "vote_start"],
-              "completed": 8,
-              "done": true,
-              "args": 1,
-              "parents_verified": [1, 2, 3, 4, 5, 6],
-              "archive_verified": [1, 2, 3, 4, 5, 6],
-              "changed": [],
-              "wrapped": [],
-              "violations": [],
-              "original": {"1": 2, "2": 6, "3": 6, "4": 6, "5": 2, "6": 3},
-              "counted": {"1": 2, "2": 6, "3": 6, "4": 6, "5": 2, "6": 3},
-              "parsed": [1, 2, 3, 4, 5, 6],
-              "counts": {"2": 2, "6": 3, "3": 1},
-              "eliminated": 6,
-              "tie": false,
-              "order": [1, 2, 3, 4, 5, 6],
-              "pending": false,
-              "sdk": {
-                "delivery": "smnode-sm-50b464dd-de03-491e-ae63-5d20d59039b1-vote_5-0",
-                "events": ["accepted", "vote_evidence", "final"],
-                "elapsed_ms": 8153,
-                "ballot": "我投2号",
-                "cited_seat": 2
-              }
-            }
+            {"run":"sm-1dcf05c3-a352-4ca3-abcc-bdb35fb91fac","kind":"speak","round":1,"stage":"regular","render":1,"time":1797231178442,"nodes":["collect","speak_1","speak_2","speak_3","speak_4","speak_5","speak_6"],"completed":7,"done":true,"args":1,"parents_verified":[1,2,3,4,5,6],"archive_verified":[1,2,3,4,5,6],"changed":[],"wrapped":[],"violations":[],"lengths":{"1":[20,20],"2":[16,16],"3":[15,15],"4":[13,13],"5":[15,15],"6":[13,13]},"sdk":{"delivery":"smnode-sm-1dcf05c3-a352-4ca3-abcc-bdb35fb91fac-speak_5-0","events":["accepted","final"],"elapsed_ms":2304,"source_violation":false}},
+            {"run":"sm-50b464dd-de03-491e-ae63-5d20d59039b1","kind":"vote","round":1,"stage":"regular","render":1,"time":1797231433880,"nodes":["tally","vote_1","vote_2","vote_3","vote_4","vote_5","vote_6","vote_start"],"completed":8,"done":true,"args":1,"parents_verified":[1,2,3,4,5,6],"archive_verified":[1,2,3,4,5,6],"changed":[],"wrapped":[],"violations":[],"original":{"1":2,"2":6,"3":6,"4":6,"5":2,"6":3},"counted":{"1":2,"2":6,"3":6,"4":6,"5":2,"6":3},"parsed":[1,2,3,4,5,6],"counts":{"2":2,"6":3,"3":1},"eliminated":6,"tie":false,"order":[1,2,3,4,5,6],"pending":false,"sdk":{"delivery":"smnode-sm-50b464dd-de03-491e-ae63-5d20d59039b1-vote_5-0","events":["accepted","vote_evidence","final"],"elapsed_ms":8153,"ballot":"我投2号","cited_seat":2}}
           ]
         }
       ]
@@ -434,18 +164,18 @@
           "restored": true,
           "phase": "FINISHED",
           "bcs": "completed",
-          "actions": {"speeches": 2, "speech_violations": 0, "valid_votes": 2, "abstentions": 0, "invalid_votes": 0},
+          "actions": {"speeches":2,"speech_violations":0,"valid_votes":2,"abstentions":0,"invalid_votes":0},
           "sdk_strict": null,
-          "format_hints": ["speak", "vote"],
+          "format_hints": ["speak","vote"],
           "graphs": [
-            {"run": "sm-41757544-5aff-40a8-a9e2-c1cf90395244", "status": "completed", "nodes": {"completed": 7}},
-            {"run": "sm-c24fe60e-0db3-4535-890f-39b8f252312c", "status": "completed", "nodes": {"completed": 8}},
-            {"run": "sm-270c309d-6a44-4576-b9eb-1201ad910811", "status": "completed", "nodes": {"completed": 6}},
-            {"run": "sm-39d03cb1-e862-43fd-9e7b-64d03fa9c76f", "status": "completed", "nodes": {"completed": 7}}
+            {"run":"sm-41757544-5aff-40a8-a9e2-c1cf90395244","status":"completed","nodes":{"completed":7}},
+            {"run":"sm-c24fe60e-0db3-4535-890f-39b8f252312c","status":"completed","nodes":{"completed":8}},
+            {"run":"sm-270c309d-6a44-4576-b9eb-1201ad910811","status":"completed","nodes":{"completed":6}},
+            {"run":"sm-39d03cb1-e862-43fd-9e7b-64d03fa9c76f","status":"completed","nodes":{"completed":7}}
           ],
           "ballots": [
-            {"round": 1, "stage": "regular", "ballot": "我投4号", "target": 4},
-            {"round": 2, "stage": "regular", "ballot": "我投4号", "target": 4}
+            {"round":1,"stage":"regular","ballot":"我投4号","target":4},
+            {"round":2,"stage":"regular","ballot":"我投4号","target":4}
           ],
           "attachment": {
             "session": "7dd580e1",
@@ -453,13 +183,8 @@
             "undercover": 5,
             "winner": "civilian",
             "tallies": [
-              {
-                "round": 1,
-                "stage": "regular",
-                "votes": {"1": 5, "2": 1, "3": 1, "4": 5, "5": 4, "6": 1},
-                "counts": {"1": 3, "4": 1, "5": 2}
-              },
-              {"round": 2, "stage": "regular", "votes": {"2": 5, "3": 5, "4": 5, "5": 4, "6": 5}, "counts": {"4": 1, "5": 4}}
+              {"round":1,"stage":"regular","votes":{"1":5,"2":1,"3":1,"4":5,"5":4,"6":1},"counts":{"1":3,"4":1,"5":2}},
+              {"round":2,"stage":"regular","votes":{"2":5,"3":5,"4":5,"5":4,"6":5},"counts":{"4":1,"5":4}}
             ]
           }
         },
@@ -476,7 +201,7 @@
           "restored": true,
           "bcs": "completed",
           "phase": "FINISHED",
-          "actions": {"speeches": 1, "speech_violations": 0, "valid_votes": 1, "abstentions": 0, "invalid_votes": 0},
+          "actions": {"speeches":1,"speech_violations":0,"valid_votes":1,"abstentions":0,"invalid_votes":0},
           "sdk_strict": true,
           "result": {
             "session_suffix": "e58ee2e2",
@@ -491,74 +216,12 @@
           },
           "reread": true,
           "announced": true,
-          "format_hints": ["speak", "vote"],
+          "format_hints": ["speak","vote"],
           "flows": [
-            {
-              "run": "sm-550a8a3f-073b-4ca1-8b00-a684b755c8e4",
-              "kind": "speak",
-              "round": 1,
-              "stage": "regular",
-              "render": 1,
-              "time": 1797232211162,
-              "nodes": ["collect", "speak_1", "speak_2", "speak_3", "speak_4", "speak_5", "speak_6"],
-              "completed": 7,
-              "done": true,
-              "args": 1,
-              "parents_verified": [1, 2, 3, 4, 5, 6],
-              "archive_verified": [1, 2, 3, 4, 5, 6],
-              "changed": [],
-              "wrapped": [],
-              "violations": [],
-              "lengths": {"1": [13, 13], "2": [15, 15], "3": [13, 13], "4": [16, 16], "5": [13, 13], "6": [12, 12]},
-              "sdk": {
-                "delivery": "smnode-sm-550a8a3f-073b-4ca1-8b00-a684b755c8e4-speak_5-0",
-                "events": ["accepted", "final"],
-                "elapsed_ms": 2263,
-                "source_violation": false
-              },
-              "sha256": [
-                "33648dcdca9a2549c7e2e865341ad0977786db01d337ae624f6211ed39813448",
-                "33648dcdca9a2549c7e2e865341ad0977786db01d337ae624f6211ed39813448"
-              ]
-            },
-            {
-              "run": "sm-4dcd48b3-b8e2-43b3-88e8-26cbab7cfafe",
-              "kind": "vote",
-              "round": 1,
-              "stage": "regular",
-              "render": 1,
-              "time": 1797232428696,
-              "nodes": ["tally", "vote_1", "vote_2", "vote_3", "vote_4", "vote_5", "vote_6", "vote_start"],
-              "completed": 8,
-              "done": true,
-              "args": 1,
-              "parents_verified": [1, 2, 3, 4, 5, 6],
-              "archive_verified": [1, 2, 3, 4, 5, 6],
-              "changed": [],
-              "wrapped": [],
-              "violations": [],
-              "original": {"1": 2, "2": 4, "3": 6, "4": 2, "5": 2, "6": 2},
-              "counted": {"1": 2, "2": 4, "3": 6, "4": 2, "5": 2, "6": 2},
-              "parsed": [1, 2, 3, 4, 5, 6],
-              "counts": {"2": 4, "4": 1, "6": 1},
-              "eliminated": 2,
-              "tie": false,
-              "order": [1, 2, 3, 4, 5, 6],
-              "pending": false,
-              "sdk": {
-                "delivery": "smnode-sm-4dcd48b3-b8e2-43b3-88e8-26cbab7cfafe-vote_5-0",
-                "events": ["accepted", "vote_reasoning_retry", "draft_rejected", "vote_evidence", "final"],
-                "elapsed_ms": 12492,
-                "ballot": "我投2号",
-                "cited_seat": 2
-              },
-              "sha256": [
-                "7db5326242a7c237c13504225608a58daf372111cdbb28bb6a4204b04d226fa1",
-                "7db5326242a7c237c13504225608a58daf372111cdbb28bb6a4204b04d226fa1"
-              ]
-            }
+            {"run":"sm-550a8a3f-073b-4ca1-8b00-a684b755c8e4","kind":"speak","round":1,"stage":"regular","render":1,"time":1797232211162,"nodes":["collect","speak_1","speak_2","speak_3","speak_4","speak_5","speak_6"],"completed":7,"done":true,"args":1,"parents_verified":[1,2,3,4,5,6],"archive_verified":[1,2,3,4,5,6],"changed":[],"wrapped":[],"violations":[],"lengths":{"1":[13,13],"2":[15,15],"3":[13,13],"4":[16,16],"5":[13,13],"6":[12,12]},"sdk":{"delivery":"smnode-sm-550a8a3f-073b-4ca1-8b00-a684b755c8e4-speak_5-0","events":["accepted","final"],"elapsed_ms":2263,"source_violation":false},"sha256":["33648dcdca9a2549c7e2e865341ad0977786db01d337ae624f6211ed39813448","33648dcdca9a2549c7e2e865341ad0977786db01d337ae624f6211ed39813448"]},
+            {"run":"sm-4dcd48b3-b8e2-43b3-88e8-26cbab7cfafe","kind":"vote","round":1,"stage":"regular","render":1,"time":1797232428696,"nodes":["tally","vote_1","vote_2","vote_3","vote_4","vote_5","vote_6","vote_start"],"completed":8,"done":true,"args":1,"parents_verified":[1,2,3,4,5,6],"archive_verified":[1,2,3,4,5,6],"changed":[],"wrapped":[],"violations":[],"original":{"1":2,"2":4,"3":6,"4":2,"5":2,"6":2},"counted":{"1":2,"2":4,"3":6,"4":2,"5":2,"6":2},"parsed":[1,2,3,4,5,6],"counts":{"2":4,"4":1,"6":1},"eliminated":2,"tie":false,"order":[1,2,3,4,5,6],"pending":false,"sdk":{"delivery":"smnode-sm-4dcd48b3-b8e2-43b3-88e8-26cbab7cfafe-vote_5-0","events":["accepted","vote_reasoning_retry","draft_rejected","vote_evidence","final"],"elapsed_ms":12492,"ballot":"我投2号","cited_seat":2},"sha256":["7db5326242a7c237c13504225608a58daf372111cdbb28bb6a4204b04d226fa1","7db5326242a7c237c13504225608a58daf372111cdbb28bb6a4204b04d226fa1"]}
           ],
-          "revealed": {"undercover": [2], "max_rounds": 6}
+          "revealed": {"undercover":[2],"max_rounds":6}
         },
         {
           "attempt": 3,
@@ -573,7 +236,7 @@
           "restored": true,
           "bcs": "completed",
           "phase": "FINISHED",
-          "actions": {"speeches": 1, "speech_violations": 0, "valid_votes": 1, "abstentions": 0, "invalid_votes": 0},
+          "actions": {"speeches":1,"speech_violations":0,"valid_votes":1,"abstentions":0,"invalid_votes":0},
           "sdk_strict": true,
           "result": {
             "session_suffix": "25a919c3",
@@ -588,74 +251,12 @@
           },
           "reread": true,
           "announced": true,
-          "format_hints": ["speak", "vote"],
+          "format_hints": ["speak","vote"],
           "flows": [
-            {
-              "run": "sm-5d442ff9-2112-4979-b3da-24030bde0be8",
-              "kind": "speak",
-              "round": 1,
-              "stage": "regular",
-              "render": 1,
-              "time": 1797232638098,
-              "nodes": ["collect", "speak_1", "speak_2", "speak_3", "speak_4", "speak_5", "speak_6"],
-              "completed": 7,
-              "done": true,
-              "args": 1,
-              "parents_verified": [1, 2, 3, 4, 5, 6],
-              "archive_verified": [1, 2, 3, 4, 5, 6],
-              "changed": [],
-              "wrapped": [],
-              "violations": [],
-              "lengths": {"1": [17, 17], "2": [11, 11], "3": [13, 13], "4": [15, 15], "5": [15, 15], "6": [12, 12]},
-              "sdk": {
-                "delivery": "smnode-sm-5d442ff9-2112-4979-b3da-24030bde0be8-speak_4-0",
-                "events": ["accepted", "final"],
-                "elapsed_ms": 2043,
-                "source_violation": false
-              },
-              "sha256": [
-                "f4ac3e94db373a906341299bed403ac74169ca62dae05d6b77eb7afd9557b5e5",
-                "f4ac3e94db373a906341299bed403ac74169ca62dae05d6b77eb7afd9557b5e5"
-              ]
-            },
-            {
-              "run": "sm-d812608a-6255-4b7d-881c-aea3a584b7df",
-              "kind": "vote",
-              "round": 1,
-              "stage": "regular",
-              "render": 1,
-              "time": 1797232836866,
-              "nodes": ["tally", "vote_1", "vote_2", "vote_3", "vote_4", "vote_5", "vote_6", "vote_start"],
-              "completed": 8,
-              "done": true,
-              "args": 1,
-              "parents_verified": [1, 2, 3, 4, 5, 6],
-              "archive_verified": [1, 2, 3, 4, 5, 6],
-              "changed": [],
-              "wrapped": [],
-              "violations": [],
-              "original": {"1": 5, "2": 5, "3": 4, "4": 5, "5": 1, "6": 5},
-              "counted": {"1": 5, "2": 5, "3": 4, "4": 5, "5": 1, "6": 5},
-              "parsed": [1, 2, 3, 4, 5, 6],
-              "counts": {"5": 4, "4": 1, "1": 1},
-              "eliminated": 5,
-              "tie": false,
-              "order": [1, 2, 3, 4, 5, 6],
-              "pending": false,
-              "sdk": {
-                "delivery": "smnode-sm-d812608a-6255-4b7d-881c-aea3a584b7df-vote_4-0",
-                "events": ["accepted", "vote_evidence", "final"],
-                "elapsed_ms": 4547,
-                "ballot": "我投5号",
-                "cited_seat": 5
-              },
-              "sha256": [
-                "e6bb2f3359b723d50240524038317cd836bbe17d5efaaa99fdb0e17974111be4",
-                "e6bb2f3359b723d50240524038317cd836bbe17d5efaaa99fdb0e17974111be4"
-              ]
-            }
+            {"run":"sm-5d442ff9-2112-4979-b3da-24030bde0be8","kind":"speak","round":1,"stage":"regular","render":1,"time":1797232638098,"nodes":["collect","speak_1","speak_2","speak_3","speak_4","speak_5","speak_6"],"completed":7,"done":true,"args":1,"parents_verified":[1,2,3,4,5,6],"archive_verified":[1,2,3,4,5,6],"changed":[],"wrapped":[],"violations":[],"lengths":{"1":[17,17],"2":[11,11],"3":[13,13],"4":[15,15],"5":[15,15],"6":[12,12]},"sdk":{"delivery":"smnode-sm-5d442ff9-2112-4979-b3da-24030bde0be8-speak_4-0","events":["accepted","final"],"elapsed_ms":2043,"source_violation":false},"sha256":["f4ac3e94db373a906341299bed403ac74169ca62dae05d6b77eb7afd9557b5e5","f4ac3e94db373a906341299bed403ac74169ca62dae05d6b77eb7afd9557b5e5"]},
+            {"run":"sm-d812608a-6255-4b7d-881c-aea3a584b7df","kind":"vote","round":1,"stage":"regular","render":1,"time":1797232836866,"nodes":["tally","vote_1","vote_2","vote_3","vote_4","vote_5","vote_6","vote_start"],"completed":8,"done":true,"args":1,"parents_verified":[1,2,3,4,5,6],"archive_verified":[1,2,3,4,5,6],"changed":[],"wrapped":[],"violations":[],"original":{"1":5,"2":5,"3":4,"4":5,"5":1,"6":5},"counted":{"1":5,"2":5,"3":4,"4":5,"5":1,"6":5},"parsed":[1,2,3,4,5,6],"counts":{"5":4,"4":1,"1":1},"eliminated":5,"tie":false,"order":[1,2,3,4,5,6],"pending":false,"sdk":{"delivery":"smnode-sm-d812608a-6255-4b7d-881c-aea3a584b7df-vote_4-0","events":["accepted","vote_evidence","final"],"elapsed_ms":4547,"ballot":"我投5号","cited_seat":5},"sha256":["e6bb2f3359b723d50240524038317cd836bbe17d5efaaa99fdb0e17974111be4","e6bb2f3359b723d50240524038317cd836bbe17d5efaaa99fdb0e17974111be4"]}
           ],
-          "revealed": {"undercover": [5], "max_rounds": 6}
+          "revealed": {"undercover":[5],"max_rounds":6}
         },
         {
           "attempt": 4,
@@ -670,7 +271,7 @@
           "restored": true,
           "bcs": "completed",
           "phase": "FINISHED",
-          "actions": {"speeches": 4, "speech_violations": 0, "valid_votes": 5, "abstentions": 0, "invalid_votes": 0},
+          "actions": {"speeches":4,"speech_violations":0,"valid_votes":5,"abstentions":0,"invalid_votes":0},
           "sdk_strict": false,
           "result": {
             "session_suffix": "e2fe1208",
@@ -685,325 +286,20 @@
           },
           "reread": true,
           "announced": true,
-          "format_hints": ["speak", "vote"],
+          "format_hints": ["speak","vote"],
           "flows": [
-            {
-              "run": "sm-d6d2b47f-0529-4274-9664-20defddd6f3f",
-              "kind": "speak",
-              "round": 1,
-              "stage": "regular",
-              "render": 1,
-              "time": 1797233053757,
-              "nodes": ["collect", "speak_1", "speak_2", "speak_3", "speak_4", "speak_5", "speak_6"],
-              "completed": 7,
-              "done": true,
-              "args": 1,
-              "parents_verified": [1, 2, 3, 4, 5, 6],
-              "archive_verified": [1, 2, 3, 4, 5, 6],
-              "changed": [],
-              "wrapped": [],
-              "violations": [],
-              "lengths": {"1": [20, 20], "2": [12, 12], "3": [12, 12], "4": [12, 12], "5": [14, 14], "6": [13, 13]},
-              "sdk": {
-                "delivery": "smnode-sm-d6d2b47f-0529-4274-9664-20defddd6f3f-speak_6-0",
-                "events": ["accepted", "final"],
-                "elapsed_ms": 2637,
-                "source_violation": false
-              },
-              "sha256": [
-                "0488f8d5aa64d278608f693b91441bc7556e23b09a1d401ccaa1aa5174d422fb",
-                "0488f8d5aa64d278608f693b91441bc7556e23b09a1d401ccaa1aa5174d422fb"
-              ]
-            },
-            {
-              "run": "sm-033c823a-c93c-46b8-8ba7-6319710dcc1e",
-              "kind": "vote",
-              "round": 1,
-              "stage": "regular",
-              "render": 1,
-              "time": 1797233216404,
-              "nodes": ["tally", "vote_1", "vote_2", "vote_3", "vote_4", "vote_5", "vote_6", "vote_start"],
-              "completed": 8,
-              "done": true,
-              "args": 1,
-              "parents_verified": [1, 2, 3, 4, 5, 6],
-              "archive_verified": [1, 2, 3, 4, 5, 6],
-              "changed": [],
-              "wrapped": [],
-              "violations": [],
-              "original": {"1": 2, "2": 3, "3": 2, "4": 3, "5": 2, "6": 2},
-              "counted": {"1": 2, "2": 3, "3": 2, "4": 3, "5": 2, "6": 2},
-              "parsed": [1, 2, 3, 4, 5, 6],
-              "counts": {"2": 4, "3": 2},
-              "eliminated": 2,
-              "tie": false,
-              "order": [1, 2, 3, 4, 5, 6],
-              "pending": false,
-              "sdk": {
-                "delivery": "smnode-sm-033c823a-c93c-46b8-8ba7-6319710dcc1e-vote_6-0",
-                "events": ["accepted", "vote_reasoning_retry", "draft_rejected", "vote_evidence", "final"],
-                "elapsed_ms": 12673,
-                "ballot": "我投2号",
-                "cited_seat": 2
-              },
-              "sha256": [
-                "75d385150b842b2959d1cb1e53eeeb7250e2898f281fa3c488095f361babab35",
-                "75d385150b842b2959d1cb1e53eeeb7250e2898f281fa3c488095f361babab35"
-              ]
-            },
-            {
-              "run": "sm-f242f546-27a2-4cc5-9a1a-f62c7defef31",
-              "kind": "speak",
-              "round": 2,
-              "stage": "regular",
-              "render": 1,
-              "time": 1797233269416,
-              "nodes": ["collect", "speak_1", "speak_3", "speak_4", "speak_5", "speak_6"],
-              "completed": 6,
-              "done": true,
-              "args": 1,
-              "parents_verified": [1, 3, 4, 5, 6],
-              "archive_verified": [1, 3, 4, 5, 6],
-              "changed": [],
-              "wrapped": [],
-              "violations": [],
-              "lengths": {"1": [15, 15], "3": [14, 14], "4": [15, 15], "5": [15, 15], "6": [15, 15]},
-              "sdk": {
-                "delivery": "smnode-sm-f242f546-27a2-4cc5-9a1a-f62c7defef31-speak_6-0",
-                "events": ["accepted", "final"],
-                "elapsed_ms": 2153,
-                "source_violation": false
-              },
-              "sha256": [
-                "51b642b74474216d1e52178173f4e3acde5f8d43b086829ca66ebcbe990edfd3",
-                "51b642b74474216d1e52178173f4e3acde5f8d43b086829ca66ebcbe990edfd3"
-              ]
-            },
-            {
-              "run": "sm-c1f57a62-f31f-404d-9938-2e376e8d2054",
-              "kind": "vote",
-              "round": 2,
-              "stage": "regular",
-              "render": 1,
-              "time": 1797233409928,
-              "nodes": ["tally", "vote_1", "vote_3", "vote_4", "vote_5", "vote_6", "vote_start"],
-              "completed": 7,
-              "done": true,
-              "args": 1,
-              "parents_verified": [1, 3, 4, 5, 6],
-              "archive_verified": [1, 3, 4, 5, 6],
-              "changed": [],
-              "wrapped": [],
-              "violations": [],
-              "original": {"1": 4, "3": 1, "4": 1, "5": 1, "6": 5},
-              "counted": {"1": 4, "3": 1, "4": 1, "5": 1, "6": 5},
-              "parsed": [1, 3, 4, 5, 6],
-              "counts": {"4": 1, "1": 3, "5": 1},
-              "eliminated": 1,
-              "tie": false,
-              "order": [1, 3, 4, 5, 6],
-              "pending": false,
-              "sdk": {
-                "delivery": "smnode-sm-c1f57a62-f31f-404d-9938-2e376e8d2054-vote_6-0",
-                "events": ["accepted", "vote_reasoning_retry", "draft_rejected", "vote_evidence", "final"],
-                "elapsed_ms": 12215,
-                "ballot": "我投5号",
-                "cited_seat": 5
-              },
-              "sha256": [
-                "90ac8de89e58f86871e4699c11946c774462625827d79a1f4540c5bd56fd98e4",
-                "90ac8de89e58f86871e4699c11946c774462625827d79a1f4540c5bd56fd98e4"
-              ]
-            },
-            {
-              "run": "sm-a4d15536-b5f9-432f-9930-142dee65cafa",
-              "kind": "speak",
-              "round": 3,
-              "stage": "regular",
-              "render": 1,
-              "time": 1797233511289,
-              "nodes": ["collect", "speak_3", "speak_4", "speak_5", "speak_6"],
-              "completed": 5,
-              "done": true,
-              "args": 1,
-              "parents_verified": [3, 4, 5, 6],
-              "archive_verified": [3, 4, 5, 6],
-              "changed": [6],
-              "wrapped": [],
-              "violations": [],
-              "lengths": {"3": [13, 13], "4": [13, 13], "5": [17, 17], "6": [19, 15]},
-              "sdk": {
-                "delivery": "smnode-sm-a4d15536-b5f9-432f-9930-142dee65cafa-speak_6-0",
-                "events": ["accepted", "final"],
-                "elapsed_ms": 2750,
-                "source_violation": false
-              },
-              "sha256": [
-                "5a203ab1ca074b3c44a5ff1080956e474fa6e8dfdcbd4999489baf0d2cdbd3e2",
-                "b493fe65911b2f207e82d45f586d8235e21fb51d859815a65b8263bd0d1181ce"
-              ],
-              "dropped_outer_bold": [6]
-            },
-            {
-              "run": "sm-3ee5ca1b-74e3-4e58-8efa-c2794d0a98ab",
-              "kind": "vote",
-              "round": 3,
-              "stage": "regular",
-              "render": 1,
-              "time": 1797233597086,
-              "nodes": ["tally", "vote_3", "vote_4", "vote_5", "vote_6", "vote_start"],
-              "completed": 6,
-              "done": true,
-              "args": 1,
-              "parents_verified": [3, 4, 5, 6],
-              "archive_verified": [3, 4, 5, 6],
-              "changed": [],
-              "wrapped": [],
-              "violations": [],
-              "original": {"3": 5, "4": 5, "5": 3, "6": 3},
-              "counted": {"3": 5, "4": 5, "5": 3, "6": 3},
-              "parsed": [3, 4, 5, 6],
-              "counts": {"5": 2, "3": 2},
-              "eliminated": null,
-              "tie": true,
-              "order": [3, 4, 5, 6],
-              "pending": false,
-              "sdk": {
-                "delivery": "smnode-sm-3ee5ca1b-74e3-4e58-8efa-c2794d0a98ab-vote_6-0",
-                "events": ["accepted", "vote_reasoning_retry", "draft_rejected", "vote_evidence", "final"],
-                "elapsed_ms": 13471,
-                "ballot": "我投3号",
-                "cited_seat": 3
-              },
-              "sha256": [
-                "3a22aceac3840351e08b30f44b296193c97f08ff16ade5fe9f1f89702fd96d89",
-                "3a22aceac3840351e08b30f44b296193c97f08ff16ade5fe9f1f89702fd96d89"
-              ]
-            },
-            {
-              "run": "sm-8bb8e4f1-bcab-4a64-a221-5abfb54e6412",
-              "kind": "speak",
-              "round": 3,
-              "stage": "pk",
-              "render": 1,
-              "time": 1797233659095,
-              "nodes": ["collect", "speak_3", "speak_5"],
-              "completed": 3,
-              "done": true,
-              "args": 1,
-              "parents_verified": [3, 5],
-              "archive_verified": [3, 5],
-              "changed": [],
-              "wrapped": [],
-              "violations": [],
-              "lengths": {"3": [14, 14], "5": [14, 14]},
-              "sha256": [
-                "552ab450f0e7a0a2f75f201976a02433b405c22b18d02f0cfe21c7af35bf4e3b",
-                "552ab450f0e7a0a2f75f201976a02433b405c22b18d02f0cfe21c7af35bf4e3b"
-              ]
-            },
-            {
-              "run": "sm-5b3e52b3-289d-46f1-bb42-ba845d5ac655",
-              "kind": "vote",
-              "round": 3,
-              "stage": "pk",
-              "render": 1,
-              "time": 1797233726981,
-              "nodes": ["tally", "vote_3", "vote_4", "vote_5", "vote_6", "vote_start"],
-              "completed": 6,
-              "done": true,
-              "args": 1,
-              "parents_verified": [3, 4, 5, 6],
-              "archive_verified": [3, 4, 5, 6],
-              "changed": [],
-              "wrapped": [],
-              "violations": [],
-              "original": {"3": 5, "4": 5, "5": 3, "6": 3},
-              "counted": {"3": 5, "4": 5, "5": 3, "6": 3},
-              "parsed": [3, 4, 5, 6],
-              "counts": {"5": 2, "3": 2},
-              "eliminated": null,
-              "tie": true,
-              "order": [3, 5],
-              "pending": false,
-              "sdk": {
-                "delivery": "smnode-sm-5b3e52b3-289d-46f1-bb42-ba845d5ac655-vote_6-0",
-                "events": ["accepted", "vote_reasoning_retry", "draft_rejected", "vote_evidence", "final"],
-                "elapsed_ms": 11426,
-                "ballot": "我投3号",
-                "cited_seat": 3
-              },
-              "sha256": [
-                "4c8fcb32cc4342bdb42911c06542adbd1909595b988b917d383719ac5972a0d3",
-                "4c8fcb32cc4342bdb42911c06542adbd1909595b988b917d383719ac5972a0d3"
-              ]
-            },
-            {
-              "run": "sm-af39b69a-a682-4f02-9b89-2e06fac016d0",
-              "kind": "speak",
-              "round": 4,
-              "stage": "regular",
-              "render": 1,
-              "time": 1797233762994,
-              "nodes": ["collect", "speak_3", "speak_4", "speak_5", "speak_6"],
-              "completed": 5,
-              "done": true,
-              "args": 1,
-              "parents_verified": [3, 4, 5, 6],
-              "archive_verified": [3, 4, 5, 6],
-              "changed": [],
-              "wrapped": [],
-              "violations": [],
-              "lengths": {"3": [11, 11], "4": [13, 13], "5": [13, 13], "6": [13, 13]},
-              "sdk": {
-                "delivery": "smnode-sm-af39b69a-a682-4f02-9b89-2e06fac016d0-speak_6-0",
-                "events": ["accepted", "final"],
-                "elapsed_ms": 2682,
-                "source_violation": false
-              },
-              "sha256": [
-                "47ae70ee84d01f141054461dc418149bed697d8a10ad429c6e4f6dd29e994e46",
-                "47ae70ee84d01f141054461dc418149bed697d8a10ad429c6e4f6dd29e994e46"
-              ]
-            },
-            {
-              "run": "sm-bc72cba5-e6b4-4c12-994d-d0d40b9a7fa7",
-              "kind": "vote",
-              "round": 4,
-              "stage": "regular",
-              "render": 1,
-              "time": 1797233929774,
-              "nodes": ["tally", "vote_3", "vote_4", "vote_5", "vote_6", "vote_start"],
-              "completed": 6,
-              "done": true,
-              "args": 1,
-              "parents_verified": [3, 4, 5, 6],
-              "archive_verified": [3, 4, 5, 6],
-              "changed": [],
-              "wrapped": [],
-              "violations": [],
-              "original": {"3": 5, "4": 5, "5": 4, "6": 5},
-              "counted": {"3": 5, "4": 5, "5": 4, "6": 5},
-              "parsed": [3, 4, 5, 6],
-              "counts": {"5": 3, "4": 1},
-              "eliminated": 5,
-              "tie": false,
-              "order": [3, 4, 5, 6],
-              "pending": false,
-              "sdk": {
-                "delivery": "smnode-sm-bc72cba5-e6b4-4c12-994d-d0d40b9a7fa7-vote_6-0",
-                "events": ["accepted", "vote_reasoning_retry", "draft_rejected", "vote_evidence", "final"],
-                "elapsed_ms": 12311,
-                "ballot": "我投5号",
-                "cited_seat": 5
-              },
-              "sha256": [
-                "9b17b3b5fb825da02c924950fbb4179a8a08522d0f25433a4c259d4d4e740c41",
-                "9b17b3b5fb825da02c924950fbb4179a8a08522d0f25433a4c259d4d4e740c41"
-              ]
-            }
+            {"run":"sm-d6d2b47f-0529-4274-9664-20defddd6f3f","kind":"speak","round":1,"stage":"regular","render":1,"time":1797233053757,"nodes":["collect","speak_1","speak_2","speak_3","speak_4","speak_5","speak_6"],"completed":7,"done":true,"args":1,"parents_verified":[1,2,3,4,5,6],"archive_verified":[1,2,3,4,5,6],"changed":[],"wrapped":[],"violations":[],"lengths":{"1":[20,20],"2":[12,12],"3":[12,12],"4":[12,12],"5":[14,14],"6":[13,13]},"sdk":{"delivery":"smnode-sm-d6d2b47f-0529-4274-9664-20defddd6f3f-speak_6-0","events":["accepted","final"],"elapsed_ms":2637,"source_violation":false},"sha256":["0488f8d5aa64d278608f693b91441bc7556e23b09a1d401ccaa1aa5174d422fb","0488f8d5aa64d278608f693b91441bc7556e23b09a1d401ccaa1aa5174d422fb"]},
+            {"run":"sm-033c823a-c93c-46b8-8ba7-6319710dcc1e","kind":"vote","round":1,"stage":"regular","render":1,"time":1797233216404,"nodes":["tally","vote_1","vote_2","vote_3","vote_4","vote_5","vote_6","vote_start"],"completed":8,"done":true,"args":1,"parents_verified":[1,2,3,4,5,6],"archive_verified":[1,2,3,4,5,6],"changed":[],"wrapped":[],"violations":[],"original":{"1":2,"2":3,"3":2,"4":3,"5":2,"6":2},"counted":{"1":2,"2":3,"3":2,"4":3,"5":2,"6":2},"parsed":[1,2,3,4,5,6],"counts":{"2":4,"3":2},"eliminated":2,"tie":false,"order":[1,2,3,4,5,6],"pending":false,"sdk":{"delivery":"smnode-sm-033c823a-c93c-46b8-8ba7-6319710dcc1e-vote_6-0","events":["accepted","vote_reasoning_retry","draft_rejected","vote_evidence","final"],"elapsed_ms":12673,"ballot":"我投2号","cited_seat":2},"sha256":["75d385150b842b2959d1cb1e53eeeb7250e2898f281fa3c488095f361babab35","75d385150b842b2959d1cb1e53eeeb7250e2898f281fa3c488095f361babab35"]},
+            {"run":"sm-f242f546-27a2-4cc5-9a1a-f62c7defef31","kind":"speak","round":2,"stage":"regular","render":1,"time":1797233269416,"nodes":["collect","speak_1","speak_3","speak_4","speak_5","speak_6"],"completed":6,"done":true,"args":1,"parents_verified":[1,3,4,5,6],"archive_verified":[1,3,4,5,6],"changed":[],"wrapped":[],"violations":[],"lengths":{"1":[15,15],"3":[14,14],"4":[15,15],"5":[15,15],"6":[15,15]},"sdk":{"delivery":"smnode-sm-f242f546-27a2-4cc5-9a1a-f62c7defef31-speak_6-0","events":["accepted","final"],"elapsed_ms":2153,"source_violation":false},"sha256":["51b642b74474216d1e52178173f4e3acde5f8d43b086829ca66ebcbe990edfd3","51b642b74474216d1e52178173f4e3acde5f8d43b086829ca66ebcbe990edfd3"]},
+            {"run":"sm-c1f57a62-f31f-404d-9938-2e376e8d2054","kind":"vote","round":2,"stage":"regular","render":1,"time":1797233409928,"nodes":["tally","vote_1","vote_3","vote_4","vote_5","vote_6","vote_start"],"completed":7,"done":true,"args":1,"parents_verified":[1,3,4,5,6],"archive_verified":[1,3,4,5,6],"changed":[],"wrapped":[],"violations":[],"original":{"1":4,"3":1,"4":1,"5":1,"6":5},"counted":{"1":4,"3":1,"4":1,"5":1,"6":5},"parsed":[1,3,4,5,6],"counts":{"4":1,"1":3,"5":1},"eliminated":1,"tie":false,"order":[1,3,4,5,6],"pending":false,"sdk":{"delivery":"smnode-sm-c1f57a62-f31f-404d-9938-2e376e8d2054-vote_6-0","events":["accepted","vote_reasoning_retry","draft_rejected","vote_evidence","final"],"elapsed_ms":12215,"ballot":"我投5号","cited_seat":5},"sha256":["90ac8de89e58f86871e4699c11946c774462625827d79a1f4540c5bd56fd98e4","90ac8de89e58f86871e4699c11946c774462625827d79a1f4540c5bd56fd98e4"]},
+            {"run":"sm-a4d15536-b5f9-432f-9930-142dee65cafa","kind":"speak","round":3,"stage":"regular","render":1,"time":1797233511289,"nodes":["collect","speak_3","speak_4","speak_5","speak_6"],"completed":5,"done":true,"args":1,"parents_verified":[3,4,5,6],"archive_verified":[3,4,5,6],"changed":[6],"wrapped":[],"violations":[],"lengths":{"3":[13,13],"4":[13,13],"5":[17,17],"6":[19,15]},"sdk":{"delivery":"smnode-sm-a4d15536-b5f9-432f-9930-142dee65cafa-speak_6-0","events":["accepted","final"],"elapsed_ms":2750,"source_violation":false},"sha256":["5a203ab1ca074b3c44a5ff1080956e474fa6e8dfdcbd4999489baf0d2cdbd3e2","b493fe65911b2f207e82d45f586d8235e21fb51d859815a65b8263bd0d1181ce"],"dropped_outer_bold":[6]},
+            {"run":"sm-3ee5ca1b-74e3-4e58-8efa-c2794d0a98ab","kind":"vote","round":3,"stage":"regular","render":1,"time":1797233597086,"nodes":["tally","vote_3","vote_4","vote_5","vote_6","vote_start"],"completed":6,"done":true,"args":1,"parents_verified":[3,4,5,6],"archive_verified":[3,4,5,6],"changed":[],"wrapped":[],"violations":[],"original":{"3":5,"4":5,"5":3,"6":3},"counted":{"3":5,"4":5,"5":3,"6":3},"parsed":[3,4,5,6],"counts":{"5":2,"3":2},"eliminated":null,"tie":true,"order":[3,4,5,6],"pending":false,"sdk":{"delivery":"smnode-sm-3ee5ca1b-74e3-4e58-8efa-c2794d0a98ab-vote_6-0","events":["accepted","vote_reasoning_retry","draft_rejected","vote_evidence","final"],"elapsed_ms":13471,"ballot":"我投3号","cited_seat":3},"sha256":["3a22aceac3840351e08b30f44b296193c97f08ff16ade5fe9f1f89702fd96d89","3a22aceac3840351e08b30f44b296193c97f08ff16ade5fe9f1f89702fd96d89"]},
+            {"run":"sm-8bb8e4f1-bcab-4a64-a221-5abfb54e6412","kind":"speak","round":3,"stage":"pk","render":1,"time":1797233659095,"nodes":["collect","speak_3","speak_5"],"completed":3,"done":true,"args":1,"parents_verified":[3,5],"archive_verified":[3,5],"changed":[],"wrapped":[],"violations":[],"lengths":{"3":[14,14],"5":[14,14]},"sha256":["552ab450f0e7a0a2f75f201976a02433b405c22b18d02f0cfe21c7af35bf4e3b","552ab450f0e7a0a2f75f201976a02433b405c22b18d02f0cfe21c7af35bf4e3b"]},
+            {"run":"sm-5b3e52b3-289d-46f1-bb42-ba845d5ac655","kind":"vote","round":3,"stage":"pk","render":1,"time":1797233726981,"nodes":["tally","vote_3","vote_4","vote_5","vote_6","vote_start"],"completed":6,"done":true,"args":1,"parents_verified":[3,4,5,6],"archive_verified":[3,4,5,6],"changed":[],"wrapped":[],"violations":[],"original":{"3":5,"4":5,"5":3,"6":3},"counted":{"3":5,"4":5,"5":3,"6":3},"parsed":[3,4,5,6],"counts":{"5":2,"3":2},"eliminated":null,"tie":true,"order":[3,5],"pending":false,"sdk":{"delivery":"smnode-sm-5b3e52b3-289d-46f1-bb42-ba845d5ac655-vote_6-0","events":["accepted","vote_reasoning_retry","draft_rejected","vote_evidence","final"],"elapsed_ms":11426,"ballot":"我投3号","cited_seat":3},"sha256":["4c8fcb32cc4342bdb42911c06542adbd1909595b988b917d383719ac5972a0d3","4c8fcb32cc4342bdb42911c06542adbd1909595b988b917d383719ac5972a0d3"]},
+            {"run":"sm-af39b69a-a682-4f02-9b89-2e06fac016d0","kind":"speak","round":4,"stage":"regular","render":1,"time":1797233762994,"nodes":["collect","speak_3","speak_4","speak_5","speak_6"],"completed":5,"done":true,"args":1,"parents_verified":[3,4,5,6],"archive_verified":[3,4,5,6],"changed":[],"wrapped":[],"violations":[],"lengths":{"3":[11,11],"4":[13,13],"5":[13,13],"6":[13,13]},"sdk":{"delivery":"smnode-sm-af39b69a-a682-4f02-9b89-2e06fac016d0-speak_6-0","events":["accepted","final"],"elapsed_ms":2682,"source_violation":false},"sha256":["47ae70ee84d01f141054461dc418149bed697d8a10ad429c6e4f6dd29e994e46","47ae70ee84d01f141054461dc418149bed697d8a10ad429c6e4f6dd29e994e46"]},
+            {"run":"sm-bc72cba5-e6b4-4c12-994d-d0d40b9a7fa7","kind":"vote","round":4,"stage":"regular","render":1,"time":1797233929774,"nodes":["tally","vote_3","vote_4","vote_5","vote_6","vote_start"],"completed":6,"done":true,"args":1,"parents_verified":[3,4,5,6],"archive_verified":[3,4,5,6],"changed":[],"wrapped":[],"violations":[],"original":{"3":5,"4":5,"5":4,"6":5},"counted":{"3":5,"4":5,"5":4,"6":5},"parsed":[3,4,5,6],"counts":{"5":3,"4":1},"eliminated":5,"tie":false,"order":[3,4,5,6],"pending":false,"sdk":{"delivery":"smnode-sm-bc72cba5-e6b4-4c12-994d-d0d40b9a7fa7-vote_6-0","events":["accepted","vote_reasoning_retry","draft_rejected","vote_evidence","final"],"elapsed_ms":12311,"ballot":"我投5号","cited_seat":5},"sha256":["9b17b3b5fb825da02c924950fbb4179a8a08522d0f25433a4c259d4d4e740c41","9b17b3b5fb825da02c924950fbb4179a8a08522d0f25433a4c259d4d4e740c41"]}
           ],
-          "revealed": {"undercover": [5], "max_rounds": 6}
+          "revealed": {"undercover":[5],"max_rounds":6}
         }
       ],
       "tested_commit": "5cdd69c7a5472d9722183fabe420182def398c47",
@@ -1026,7 +322,7 @@
           "restored": true,
           "bcs": "completed",
           "phase": "FINISHED",
-          "actions": {"speeches": 1, "speech_violations": 0, "valid_votes": 1, "abstentions": 0, "invalid_votes": 0},
+          "actions": {"speeches":1,"speech_violations":0,"valid_votes":1,"abstentions":0,"invalid_votes":0},
           "sdk_strict": true,
           "result": {
             "session_suffix": "1a6b3d54",
@@ -1041,74 +337,12 @@
           },
           "reread": true,
           "announced": true,
-          "format_hints": ["speak", "vote"],
+          "format_hints": ["speak","vote"],
           "flows": [
-            {
-              "run": "sm-6263fae6-5da7-4402-85b3-8d24409d5114",
-              "kind": "speak",
-              "round": 1,
-              "stage": "regular",
-              "render": 1,
-              "time": 1797234182634,
-              "nodes": ["collect", "speak_1", "speak_2", "speak_3", "speak_4", "speak_5", "speak_6"],
-              "completed": 7,
-              "done": true,
-              "args": 1,
-              "parents_verified": [1, 2, 3, 4, 5, 6],
-              "archive_verified": [1, 2, 3, 4, 5, 6],
-              "changed": [],
-              "wrapped": [],
-              "violations": [],
-              "lengths": {"1": [11, 11], "2": [13, 13], "3": [13, 13], "4": [13, 13], "5": [14, 14], "6": [13, 13]},
-              "sdk": {
-                "delivery": "smnode-sm-6263fae6-5da7-4402-85b3-8d24409d5114-speak_6-0",
-                "events": ["accepted", "final"],
-                "elapsed_ms": 2149,
-                "source_violation": false
-              },
-              "sha256": [
-                "ca31cdc21cd90ccf6167cdd6e1ff6a9a3473966327b3e37d8ee3b0899f62d217",
-                "ca31cdc21cd90ccf6167cdd6e1ff6a9a3473966327b3e37d8ee3b0899f62d217"
-              ]
-            },
-            {
-              "run": "sm-4b0c801b-9446-458b-97fa-a41728cf3acd",
-              "kind": "vote",
-              "round": 1,
-              "stage": "regular",
-              "render": 1,
-              "time": 1797234442268,
-              "nodes": ["tally", "vote_1", "vote_2", "vote_3", "vote_4", "vote_5", "vote_6", "vote_start"],
-              "completed": 8,
-              "done": true,
-              "args": 1,
-              "parents_verified": [1, 2, 3, 4, 5, 6],
-              "archive_verified": [1, 2, 3, 4, 5, 6],
-              "changed": [],
-              "wrapped": [],
-              "violations": [],
-              "original": {"1": 2, "2": 6, "3": 6, "4": 6, "5": 6, "6": 3},
-              "counted": {"1": 2, "2": 6, "3": 6, "4": 6, "5": 6, "6": 3},
-              "parsed": [1, 2, 3, 4, 5, 6],
-              "counts": {"2": 1, "6": 4, "3": 1},
-              "eliminated": 6,
-              "tie": false,
-              "order": [1, 2, 3, 4, 5, 6],
-              "pending": false,
-              "sdk": {
-                "delivery": "smnode-sm-4b0c801b-9446-458b-97fa-a41728cf3acd-vote_6-0",
-                "events": ["accepted", "vote_reasoning_retry", "draft_rejected", "vote_evidence", "final"],
-                "elapsed_ms": 13803,
-                "ballot": "我投3号",
-                "cited_seat": 3
-              },
-              "sha256": [
-                "ea21624e04e5db48106c1b777d3232eadce98ee8fc8818938f2d4df623a69b73",
-                "ea21624e04e5db48106c1b777d3232eadce98ee8fc8818938f2d4df623a69b73"
-              ]
-            }
+            {"run":"sm-6263fae6-5da7-4402-85b3-8d24409d5114","kind":"speak","round":1,"stage":"regular","render":1,"time":1797234182634,"nodes":["collect","speak_1","speak_2","speak_3","speak_4","speak_5","speak_6"],"completed":7,"done":true,"args":1,"parents_verified":[1,2,3,4,5,6],"archive_verified":[1,2,3,4,5,6],"changed":[],"wrapped":[],"violations":[],"lengths":{"1":[11,11],"2":[13,13],"3":[13,13],"4":[13,13],"5":[14,14],"6":[13,13]},"sdk":{"delivery":"smnode-sm-6263fae6-5da7-4402-85b3-8d24409d5114-speak_6-0","events":["accepted","final"],"elapsed_ms":2149,"source_violation":false},"sha256":["ca31cdc21cd90ccf6167cdd6e1ff6a9a3473966327b3e37d8ee3b0899f62d217","ca31cdc21cd90ccf6167cdd6e1ff6a9a3473966327b3e37d8ee3b0899f62d217"]},
+            {"run":"sm-4b0c801b-9446-458b-97fa-a41728cf3acd","kind":"vote","round":1,"stage":"regular","render":1,"time":1797234442268,"nodes":["tally","vote_1","vote_2","vote_3","vote_4","vote_5","vote_6","vote_start"],"completed":8,"done":true,"args":1,"parents_verified":[1,2,3,4,5,6],"archive_verified":[1,2,3,4,5,6],"changed":[],"wrapped":[],"violations":[],"original":{"1":2,"2":6,"3":6,"4":6,"5":6,"6":3},"counted":{"1":2,"2":6,"3":6,"4":6,"5":6,"6":3},"parsed":[1,2,3,4,5,6],"counts":{"2":1,"6":4,"3":1},"eliminated":6,"tie":false,"order":[1,2,3,4,5,6],"pending":false,"sdk":{"delivery":"smnode-sm-4b0c801b-9446-458b-97fa-a41728cf3acd-vote_6-0","events":["accepted","vote_reasoning_retry","draft_rejected","vote_evidence","final"],"elapsed_ms":13803,"ballot":"我投3号","cited_seat":3},"sha256":["ea21624e04e5db48106c1b777d3232eadce98ee8fc8818938f2d4df623a69b73","ea21624e04e5db48106c1b777d3232eadce98ee8fc8818938f2d4df623a69b73"]}
           ],
-          "revealed": {"undercover": [6], "max_rounds": 6}
+          "revealed": {"undercover":[6],"max_rounds":6}
         },
         {
           "attempt": 2,
@@ -1123,7 +357,7 @@
           "restored": true,
           "bcs": "completed",
           "phase": "FINISHED",
-          "actions": {"speeches": 2, "speech_violations": 0, "valid_votes": 2, "abstentions": 0, "invalid_votes": 0},
+          "actions": {"speeches":2,"speech_violations":0,"valid_votes":2,"abstentions":0,"invalid_votes":0},
           "sdk_strict": true,
           "result": {
             "session_suffix": "54a89733",
@@ -1138,138 +372,14 @@
           },
           "reread": true,
           "announced": true,
-          "format_hints": ["speak", "vote"],
+          "format_hints": ["speak","vote"],
           "flows": [
-            {
-              "run": "sm-3e3e5ce1-eed0-4007-a89b-9d91651dd32f",
-              "kind": "speak",
-              "round": 1,
-              "stage": "regular",
-              "render": 1,
-              "time": 1797234611896,
-              "nodes": ["collect", "speak_1", "speak_2", "speak_3", "speak_4", "speak_5", "speak_6"],
-              "completed": 7,
-              "done": true,
-              "args": 1,
-              "parents_verified": [1, 2, 3, 4, 5, 6],
-              "archive_verified": [1, 2, 3, 4, 5, 6],
-              "changed": [],
-              "wrapped": [],
-              "violations": [],
-              "lengths": {"1": [14, 14], "2": [13, 13], "3": [11, 11], "4": [13, 13], "5": [11, 11], "6": [13, 13]},
-              "sdk": {
-                "delivery": "smnode-sm-3e3e5ce1-eed0-4007-a89b-9d91651dd32f-speak_1-0",
-                "events": ["accepted", "final"],
-                "elapsed_ms": 2453,
-                "source_violation": false
-              },
-              "sha256": [
-                "b63691dfebbcdb673c1a2bee084cb4aebc7e0a5bb4d18e60f7adb35b81829559",
-                "b63691dfebbcdb673c1a2bee084cb4aebc7e0a5bb4d18e60f7adb35b81829559"
-              ]
-            },
-            {
-              "run": "sm-6b9a22e8-8bf4-46ed-a162-b0185f9b8899",
-              "kind": "vote",
-              "round": 1,
-              "stage": "regular",
-              "render": 1,
-              "time": 1797234815777,
-              "nodes": ["tally", "vote_1", "vote_2", "vote_3", "vote_4", "vote_5", "vote_6", "vote_start"],
-              "completed": 8,
-              "done": true,
-              "args": 1,
-              "parents_verified": [1, 2, 3, 4, 5, 6],
-              "archive_verified": [1, 2, 3, 4, 5, 6],
-              "changed": [],
-              "wrapped": [],
-              "violations": [],
-              "original": {"1": 5, "2": 3, "3": 1, "4": 5, "5": 2, "6": 5},
-              "counted": {"1": 5, "2": 3, "3": 1, "4": 5, "5": 2, "6": 5},
-              "parsed": [1, 2, 3, 4, 5, 6],
-              "counts": {"5": 3, "3": 1, "1": 1, "2": 1},
-              "eliminated": 5,
-              "tie": false,
-              "order": [1, 2, 3, 4, 5, 6],
-              "pending": false,
-              "sdk": {
-                "delivery": "smnode-sm-6b9a22e8-8bf4-46ed-a162-b0185f9b8899-vote_1-0",
-                "events": ["accepted", "vote_reasoning_retry", "draft_rejected", "vote_evidence", "final"],
-                "elapsed_ms": 13102,
-                "ballot": "我投5号",
-                "cited_seat": 5
-              },
-              "sha256": [
-                "f22f8ed4d3364d629f9f68b6292dfed566b6305fdfb51084cdd6b6ea0c9c75e8",
-                "f22f8ed4d3364d629f9f68b6292dfed566b6305fdfb51084cdd6b6ea0c9c75e8"
-              ]
-            },
-            {
-              "run": "sm-1ea294e2-2267-4737-ab51-26271adffdba",
-              "kind": "speak",
-              "round": 2,
-              "stage": "regular",
-              "render": 1,
-              "time": 1797234853097,
-              "nodes": ["collect", "speak_1", "speak_2", "speak_3", "speak_4", "speak_6"],
-              "completed": 6,
-              "done": true,
-              "args": 1,
-              "parents_verified": [1, 2, 3, 4, 6],
-              "archive_verified": [1, 2, 3, 4, 6],
-              "changed": [],
-              "wrapped": [],
-              "violations": [],
-              "lengths": {"1": [13, 13], "2": [13, 13], "3": [12, 12], "4": [14, 14], "6": [11, 11]},
-              "sdk": {
-                "delivery": "smnode-sm-1ea294e2-2267-4737-ab51-26271adffdba-speak_1-0",
-                "events": ["accepted", "final"],
-                "elapsed_ms": 5203,
-                "source_violation": false
-              },
-              "sha256": [
-                "d9cb37dedb75c49c7b21be02deacb8dd5e33b502a23a5f1ad8d5eb7ffb488911",
-                "d9cb37dedb75c49c7b21be02deacb8dd5e33b502a23a5f1ad8d5eb7ffb488911"
-              ]
-            },
-            {
-              "run": "sm-ff6c1072-1ac8-4372-8740-e045b8025cd6",
-              "kind": "vote",
-              "round": 2,
-              "stage": "regular",
-              "render": 1,
-              "time": 1797234951889,
-              "nodes": ["tally", "vote_1", "vote_2", "vote_3", "vote_4", "vote_6", "vote_start"],
-              "completed": 7,
-              "done": true,
-              "args": 1,
-              "parents_verified": [1, 2, 3, 4, 6],
-              "archive_verified": [1, 2, 3, 4, 6],
-              "changed": [],
-              "wrapped": [],
-              "violations": [],
-              "original": {"1": 2, "2": 3, "3": 6, "4": 3, "6": 3},
-              "counted": {"1": 2, "2": 3, "3": 6, "4": 3, "6": 3},
-              "parsed": [1, 2, 3, 4, 6],
-              "counts": {"2": 1, "3": 3, "6": 1},
-              "eliminated": 3,
-              "tie": false,
-              "order": [1, 2, 3, 4, 6],
-              "pending": false,
-              "sdk": {
-                "delivery": "smnode-sm-ff6c1072-1ac8-4372-8740-e045b8025cd6-vote_1-0",
-                "events": ["accepted", "vote_reasoning_retry", "draft_rejected", "vote_evidence", "final"],
-                "elapsed_ms": 11790,
-                "ballot": "我投2号",
-                "cited_seat": 2
-              },
-              "sha256": [
-                "4fcc0cae45a673b3dbf9a2ec66377b7d3b505b0d7db824d5a68e0a84259ad9f2",
-                "4fcc0cae45a673b3dbf9a2ec66377b7d3b505b0d7db824d5a68e0a84259ad9f2"
-              ]
-            }
+            {"run":"sm-3e3e5ce1-eed0-4007-a89b-9d91651dd32f","kind":"speak","round":1,"stage":"regular","render":1,"time":1797234611896,"nodes":["collect","speak_1","speak_2","speak_3","speak_4","speak_5","speak_6"],"completed":7,"done":true,"args":1,"parents_verified":[1,2,3,4,5,6],"archive_verified":[1,2,3,4,5,6],"changed":[],"wrapped":[],"violations":[],"lengths":{"1":[14,14],"2":[13,13],"3":[11,11],"4":[13,13],"5":[11,11],"6":[13,13]},"sdk":{"delivery":"smnode-sm-3e3e5ce1-eed0-4007-a89b-9d91651dd32f-speak_1-0","events":["accepted","final"],"elapsed_ms":2453,"source_violation":false},"sha256":["b63691dfebbcdb673c1a2bee084cb4aebc7e0a5bb4d18e60f7adb35b81829559","b63691dfebbcdb673c1a2bee084cb4aebc7e0a5bb4d18e60f7adb35b81829559"]},
+            {"run":"sm-6b9a22e8-8bf4-46ed-a162-b0185f9b8899","kind":"vote","round":1,"stage":"regular","render":1,"time":1797234815777,"nodes":["tally","vote_1","vote_2","vote_3","vote_4","vote_5","vote_6","vote_start"],"completed":8,"done":true,"args":1,"parents_verified":[1,2,3,4,5,6],"archive_verified":[1,2,3,4,5,6],"changed":[],"wrapped":[],"violations":[],"original":{"1":5,"2":3,"3":1,"4":5,"5":2,"6":5},"counted":{"1":5,"2":3,"3":1,"4":5,"5":2,"6":5},"parsed":[1,2,3,4,5,6],"counts":{"5":3,"3":1,"1":1,"2":1},"eliminated":5,"tie":false,"order":[1,2,3,4,5,6],"pending":false,"sdk":{"delivery":"smnode-sm-6b9a22e8-8bf4-46ed-a162-b0185f9b8899-vote_1-0","events":["accepted","vote_reasoning_retry","draft_rejected","vote_evidence","final"],"elapsed_ms":13102,"ballot":"我投5号","cited_seat":5},"sha256":["f22f8ed4d3364d629f9f68b6292dfed566b6305fdfb51084cdd6b6ea0c9c75e8","f22f8ed4d3364d629f9f68b6292dfed566b6305fdfb51084cdd6b6ea0c9c75e8"]},
+            {"run":"sm-1ea294e2-2267-4737-ab51-26271adffdba","kind":"speak","round":2,"stage":"regular","render":1,"time":1797234853097,"nodes":["collect","speak_1","speak_2","speak_3","speak_4","speak_6"],"completed":6,"done":true,"args":1,"parents_verified":[1,2,3,4,6],"archive_verified":[1,2,3,4,6],"changed":[],"wrapped":[],"violations":[],"lengths":{"1":[13,13],"2":[13,13],"3":[12,12],"4":[14,14],"6":[11,11]},"sdk":{"delivery":"smnode-sm-1ea294e2-2267-4737-ab51-26271adffdba-speak_1-0","events":["accepted","final"],"elapsed_ms":5203,"source_violation":false},"sha256":["d9cb37dedb75c49c7b21be02deacb8dd5e33b502a23a5f1ad8d5eb7ffb488911","d9cb37dedb75c49c7b21be02deacb8dd5e33b502a23a5f1ad8d5eb7ffb488911"]},
+            {"run":"sm-ff6c1072-1ac8-4372-8740-e045b8025cd6","kind":"vote","round":2,"stage":"regular","render":1,"time":1797234951889,"nodes":["tally","vote_1","vote_2","vote_3","vote_4","vote_6","vote_start"],"completed":7,"done":true,"args":1,"parents_verified":[1,2,3,4,6],"archive_verified":[1,2,3,4,6],"changed":[],"wrapped":[],"violations":[],"original":{"1":2,"2":3,"3":6,"4":3,"6":3},"counted":{"1":2,"2":3,"3":6,"4":3,"6":3},"parsed":[1,2,3,4,6],"counts":{"2":1,"3":3,"6":1},"eliminated":3,"tie":false,"order":[1,2,3,4,6],"pending":false,"sdk":{"delivery":"smnode-sm-ff6c1072-1ac8-4372-8740-e045b8025cd6-vote_1-0","events":["accepted","vote_reasoning_retry","draft_rejected","vote_evidence","final"],"elapsed_ms":11790,"ballot":"我投2号","cited_seat":2},"sha256":["4fcc0cae45a673b3dbf9a2ec66377b7d3b505b0d7db824d5a68e0a84259ad9f2","4fcc0cae45a673b3dbf9a2ec66377b7d3b505b0d7db824d5a68e0a84259ad9f2"]}
           ],
-          "revealed": {"undercover": [3], "max_rounds": 6}
+          "revealed": {"undercover":[3],"max_rounds":6}
         },
         {
           "attempt": 3,
@@ -1284,7 +394,7 @@
           "restored": true,
           "bcs": "completed",
           "phase": "FINISHED",
-          "actions": {"speeches": 1, "speech_violations": 0, "valid_votes": 1, "abstentions": 0, "invalid_votes": 0},
+          "actions": {"speeches":1,"speech_violations":0,"valid_votes":1,"abstentions":0,"invalid_votes":0},
           "sdk_strict": true,
           "result": {
             "session_suffix": "dd72160e",
@@ -1299,74 +409,12 @@
           },
           "reread": true,
           "announced": true,
-          "format_hints": ["speak", "vote"],
+          "format_hints": ["speak","vote"],
           "flows": [
-            {
-              "run": "sm-4492ac7e-7f31-499f-880e-ab99697fb0c5",
-              "kind": "speak",
-              "round": 1,
-              "stage": "regular",
-              "render": 1,
-              "time": 1797235146477,
-              "nodes": ["collect", "speak_1", "speak_2", "speak_3", "speak_4", "speak_5", "speak_6"],
-              "completed": 7,
-              "done": true,
-              "args": 1,
-              "parents_verified": [1, 2, 3, 4, 5, 6],
-              "archive_verified": [1, 2, 3, 4, 5, 6],
-              "changed": [],
-              "wrapped": [],
-              "violations": [],
-              "lengths": {"1": [13, 13], "2": [14, 14], "3": [17, 17], "4": [14, 14], "5": [12, 12], "6": [16, 16]},
-              "sdk": {
-                "delivery": "smnode-sm-4492ac7e-7f31-499f-880e-ab99697fb0c5-speak_4-0",
-                "events": ["accepted", "final"],
-                "elapsed_ms": 2040,
-                "source_violation": false
-              },
-              "sha256": [
-                "97ad1fbc74ecba2df00c0a2dff9772d1a1fbfa41a7464b3db4bb31138d5efdd0",
-                "97ad1fbc74ecba2df00c0a2dff9772d1a1fbfa41a7464b3db4bb31138d5efdd0"
-              ]
-            },
-            {
-              "run": "sm-13391b21-d65d-4abe-a725-9baff8cab63a",
-              "kind": "vote",
-              "round": 1,
-              "stage": "regular",
-              "render": 1,
-              "time": 1797235359440,
-              "nodes": ["tally", "vote_1", "vote_2", "vote_3", "vote_4", "vote_5", "vote_6", "vote_start"],
-              "completed": 8,
-              "done": true,
-              "args": 1,
-              "parents_verified": [1, 2, 3, 4, 5, 6],
-              "archive_verified": [1, 2, 3, 4, 5, 6],
-              "changed": [],
-              "wrapped": [],
-              "violations": [],
-              "original": {"1": 5, "2": 5, "3": 5, "4": 5, "5": 6, "6": 5},
-              "counted": {"1": 5, "2": 5, "3": 5, "4": 5, "5": 6, "6": 5},
-              "parsed": [1, 2, 3, 4, 5, 6],
-              "counts": {"5": 5, "6": 1},
-              "eliminated": 5,
-              "tie": false,
-              "order": [1, 2, 3, 4, 5, 6],
-              "pending": false,
-              "sdk": {
-                "delivery": "smnode-sm-13391b21-d65d-4abe-a725-9baff8cab63a-vote_4-0",
-                "events": ["accepted", "vote_evidence", "final"],
-                "elapsed_ms": 6863,
-                "ballot": "我投5号",
-                "cited_seat": 5
-              },
-              "sha256": [
-                "3329cc0b869faa00004ff808921cad0d003b9d2f1028c187ddaa33200b279bda",
-                "3329cc0b869faa00004ff808921cad0d003b9d2f1028c187ddaa33200b279bda"
-              ]
-            }
+            {"run":"sm-4492ac7e-7f31-499f-880e-ab99697fb0c5","kind":"speak","round":1,"stage":"regular","render":1,"time":1797235146477,"nodes":["collect","speak_1","speak_2","speak_3","speak_4","speak_5","speak_6"],"completed":7,"done":true,"args":1,"parents_verified":[1,2,3,4,5,6],"archive_verified":[1,2,3,4,5,6],"changed":[],"wrapped":[],"violations":[],"lengths":{"1":[13,13],"2":[14,14],"3":[17,17],"4":[14,14],"5":[12,12],"6":[16,16]},"sdk":{"delivery":"smnode-sm-4492ac7e-7f31-499f-880e-ab99697fb0c5-speak_4-0","events":["accepted","final"],"elapsed_ms":2040,"source_violation":false},"sha256":["97ad1fbc74ecba2df00c0a2dff9772d1a1fbfa41a7464b3db4bb31138d5efdd0","97ad1fbc74ecba2df00c0a2dff9772d1a1fbfa41a7464b3db4bb31138d5efdd0"]},
+            {"run":"sm-13391b21-d65d-4abe-a725-9baff8cab63a","kind":"vote","round":1,"stage":"regular","render":1,"time":1797235359440,"nodes":["tally","vote_1","vote_2","vote_3","vote_4","vote_5","vote_6","vote_start"],"completed":8,"done":true,"args":1,"parents_verified":[1,2,3,4,5,6],"archive_verified":[1,2,3,4,5,6],"changed":[],"wrapped":[],"violations":[],"original":{"1":5,"2":5,"3":5,"4":5,"5":6,"6":5},"counted":{"1":5,"2":5,"3":5,"4":5,"5":6,"6":5},"parsed":[1,2,3,4,5,6],"counts":{"5":5,"6":1},"eliminated":5,"tie":false,"order":[1,2,3,4,5,6],"pending":false,"sdk":{"delivery":"smnode-sm-13391b21-d65d-4abe-a725-9baff8cab63a-vote_4-0","events":["accepted","vote_evidence","final"],"elapsed_ms":6863,"ballot":"我投5号","cited_seat":5},"sha256":["3329cc0b869faa00004ff808921cad0d003b9d2f1028c187ddaa33200b279bda","3329cc0b869faa00004ff808921cad0d003b9d2f1028c187ddaa33200b279bda"]}
           ],
-          "revealed": {"undercover": [5], "max_rounds": 6}
+          "revealed": {"undercover":[5],"max_rounds":6}
         }
       ]
     }
@@ -1382,13 +430,7 @@
     "recovery": 0,
     "human_actions": 4,
     "seat": 5,
-    "actions": {
-      "speeches": 1,
-      "speech_violations": 0,
-      "valid_votes": 2,
-      "abstentions": 0,
-      "invalid_votes": 0
-    },
+    "actions": {"speeches":1,"speech_violations":0,"valid_votes":2,"abstentions":0,"invalid_votes":0},
     "ballots": [
       {"round":1,"stage":"regular","ballot":"我投1号","target":1},
       {"round":1,"stage":"pk","ballot":"我投1号","target":1}
@@ -1417,10 +459,10 @@
       {
         "round": 1,
         "stage": "regular",
-        "votes": {"1": 3, "2": 4, "3": 6, "4": 6, "5": 1, "6": 1},
-        "counts": {"1": 2, "3": 1, "4": 1, "6": 2}
+        "votes": {"1":3,"2":4,"3":6,"4":6,"5":1,"6":1},
+        "counts": {"1":2,"3":1,"4":1,"6":2}
       },
-      {"round": 1, "stage": "pk", "votes": {"1": 6, "2": 1, "3": 6, "4": 1, "5": 1, "6": 1}, "counts": {"1": 4, "6": 2}}
+      {"round":1,"stage":"pk","votes":{"1":6,"2":1,"3":6,"4":1,"5":1,"6":1},"counts":{"1":4,"6":2}}
     ]
   }
 }
