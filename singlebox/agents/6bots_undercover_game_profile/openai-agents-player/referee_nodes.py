@@ -1,6 +1,51 @@
-"""Project original BCN node inputs into the original referee CLI and its public receipts."""
+"""Read BCN inputs for the postgame audit. No command execution or manager decisions."""
+from dataclasses import dataclass
 import json
 import re
+
+SESSION = re.compile(r"bcs_grp_[A-Za-z0-9_-]+:[A-Za-z0-9_-]+")
+
+
+@dataclass(frozen=True)
+class Delivery:
+    session: str
+    recipient: str
+    node: str
+    body: str
+
+
+def message_text(content):
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(p["text"] for p in content if isinstance(p, dict)
+                         and p.get("type") == "text" and isinstance(p.get("text"), str))
+    return ""
+
+
+def header_value(header, name):
+    values = re.findall(r"(?m)^" + re.escape(name) + r"[ \t]*[:：][ \t]*([^\r\n]+)$", header)
+    return values[0].strip() if len(values) == 1 else ""
+
+
+def delivery(content):
+    header, marker, body = message_text(content).partition("[消息内容]")
+    verified, end, routing = header.partition("</GroupContext>")
+    if not marker or not end or "[BCS Group Context]" not in routing:
+        return
+    try:
+        session = json.loads(header_value(verified, "GroupContext.session_id"))
+        recipient = json.loads(header_value(verified, "GroupContext.recipient"))
+    except (TypeError, ValueError):
+        return
+    sender = header_value(routing, "- 发送者bot_id")
+    if (not isinstance(session, str) or not SESSION.fullmatch(session) or not isinstance(recipient, str)
+            or not recipient or sender != "bcs_state_machine" or header_value(routing, "- 你的角色") != "manager"):
+        return
+    body = body.strip().replace("\r\n", "\n")
+    node = re.match(r"^(?:\[from:[^\]\n]+\])?\[State Machine Task\]\nnode_id: (collect|tally)(?:\n|$)", body)
+    if node:
+        return Delivery(session, recipient, node[1], body)
 
 
 def submission(body, node):
@@ -42,43 +87,3 @@ def adjudicate_text(rules, state, seat, raw):
     if violation and violation != f"超过 {limit} 字":
         target, note = None, "投票内容违规，本票作废"
     return target, note, violation
-
-
-def public_summary(node, receipt):
-    phase = receipt.get("phase")
-    number = receipt.get("round")
-    if type(number) is not int:
-        return
-    if node == "collect" and phase in ("AWAIT_VOTE_START", "AWAIT_PK_VOTE_START"):
-        entries = receipt.get("speeches")
-        if not valid_entries(entries):
-            return
-        stage = " PK" if phase == "AWAIT_PK_VOTE_START" else ""
-        lines = [f"第 {number} 轮{stage}发言汇总"]
-        for item in entries:
-            violation = "（违规，已遮蔽）" if item.get("violation") else ""
-            lines.append(f'{item["label"]}：「{item["text"]}」{violation}')
-        return "\n".join([*lines, "接下来自动开投，请在副屏投票。"])
-    if node == "tally" and (phase, receipt.get("verdict")) in (
-            ("AWAIT_PK_SPEAK_START", "pk"), ("AWAIT_NEXT_ROUND", "continue")):
-        entries = receipt.get("votes")
-        if not valid_entries(entries):
-            return
-        lines = [f"第 {number} 轮开票", *(f'{v["label"]}：{v["text"]}' for v in entries)]
-        if phase == "AWAIT_PK_SPEAK_START":
-            candidates = receipt.get("pk_candidates")
-            if not isinstance(candidates, list) or len(candidates) < 2 or not all(type(i) is int for i in candidates):
-                return
-            lines.append("最高票并列，进入 PK：" + "、".join(f"{n}号" for n in candidates) + "。")
-        elif isinstance(receipt.get("eliminated"), dict) and isinstance(receipt["eliminated"].get("label"), str):
-            lines.append(f'本轮出局：{receipt["eliminated"]["label"]}。')
-        elif receipt.get("tie") is True:
-            lines.append("本轮无人出局。")
-        else:
-            return
-        return "\n".join(lines)
-
-
-def valid_entries(entries):
-    return isinstance(entries, list) and bool(entries) and all(
-        isinstance(v, dict) and isinstance(v.get("label"), str) and isinstance(v.get("text"), str) for v in entries)

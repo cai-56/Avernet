@@ -103,6 +103,23 @@ class RulesTest(unittest.TestCase):
 
 
 class ProfileTest(unittest.TestCase):
+    def test_profile_modes_preserve_all_original_ports_and_one_manager(self):
+        with TemporaryDirectory() as tmp:
+            output = Path(tmp)
+            for separate in (False, True, False):
+                prepare(output, separate)
+                names = ["before-xiaoman", "after-xiaoman"]
+                if separate:
+                    names.insert(0, "referee-only")
+                occupied = {}
+                for name in names:
+                    manifest = json.loads((output / name / "bots.json").read_text())
+                    for i, bot in enumerate(manifest["bots"]):
+                        self.assertNotIn(bot["source"], occupied)
+                        occupied[bot["source"]] = manifest["port_start"] + i * manifest["port_step"]
+                self.assertEqual(sorted(occupied.values()), [30801, 30811, 30831, 30841, 30851])
+                self.assertEqual(occupied["referee"], 30801)
+
     def test_single_seat_profile_can_stop_and_restore_only_xiaoman(self):
         original = Path(__file__).resolve().parent.parent
         manifest = json.loads((original / "bots.json").read_text())

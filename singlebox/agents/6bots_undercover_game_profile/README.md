@@ -4,7 +4,7 @@
 
 一个协作群可以开多个会话，**每个会话就是独立的一局**。
 
-想自己投一票，可以下载[观众席](openai-agents-player/spectator.html)，在浏览器里试玩三桌历史对局。要把 Python 玩家带到实桌，先启动六个原版 Bot，再按[接入说明](openai-agents-player/README.md#把小满接到自己的牌桌)用 OpenAI Agents SDK 接替小满。
+想自己投一票，可以下载[观众席](openai-agents-player/spectator.html)，在浏览器里试玩三桌默认实战和三桌历史对局。要把 Python 玩家带到实桌，先启动六个原版 Bot，再按[接入说明](openai-agents-player/README.md#把小满接到自己的牌桌)用 OpenAI Agents SDK 接替小满。
 
 ## 角色
 

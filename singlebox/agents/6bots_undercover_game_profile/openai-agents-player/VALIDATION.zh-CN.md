@@ -162,28 +162,7 @@ python3 -B -S "$example/first_use.py" "$example/evidence"
 
 ## 同一版本的原版六席复验
 
-同一玩家版本 `b5d95f28`，4 次部署，4 桌开局，3 桌结算。结算桌共 45 个完成节点。小满发言 3 次，原裁判记录 0 次违规。有效票 3 张，明确弃权 0 张，无效票 0 张，救场 0 次。票面逐字一致 1/3，整桌严格复核通过 1/3。 [逐节点脱敏记录](evidence/spark-delivery.json) · [玩家代码](https://github.com/cai-56/Avernet/tree/b5d95f28f4bda7bae095a8c3497ba8cd56f93631/singlebox/agents/6bots_undercover_game_profile/openai-agents-player)
-
-本地先固定前三次部署，2/3 桌完成。第三桌停在第三轮计票之后，随后另加一次相同配置的复测。四桌使用同一份玩家文件、原版主持和原版裁判，采用[原版主持实测](https://github.com/cai-56/Avernet/blob/b14ebe38ed25d6fca3a3925a201754d9a3d9dfe3/singlebox/agents/6bots_undercover_game_profile/openai-agents-player/VALIDATION.zh-CN.md#12-月-14-日原版主持实测)一节的 Spark-X2.6 配置、已注册身份、依赖缓存与认证转发器。每次新建六席运行目录和虚拟环境，用 `join_table.sh --play` 换入小满。真人席由程序应答。每桌至多回复一次“开始”，此后只回应真人节点。开场等待上限 230 秒，无进度上限 240 秒，对局观察上限 1,600 秒。此批单独统计。
-
-| 部署 | 会话后缀 | 小满 | 观察时长 | 工作流 / 节点 | 发言 / 有效票 | 结果 |
-| --- | --- | --- | ---: | ---: | ---: | --- |
-| 1 | `d629db03` | 1 号 | 324.1 秒 | 2 / 15 | 1 / 1 | 结算，逐字核对未通过 |
-| 2 | `e0424c12` | 4 号 | 251.9 秒 | 2 / 15 | 1 / 1 | 结算，逐字核对通过 |
-| 3 | `971da937` | 2 号 | 902.8 秒 | 6 / 39 | 3 / 3 | 未完成，停在 AWAIT_NEXT_ROUND |
-| 4 | `1a5654b4` | 2 号 | 351.9 秒 | 2 / 15 | 1 / 1 | 结算，逐字核对未通过 |
-
-首桌 `d629db03` 和追加桌 `1a5654b4` 的 SDK 票面均为“我投4号”，存档原文均与 SDK 交付不同。默认核验保留两次失败。另用 `--counted-votes` 让原裁判在相同座位条件下分别解析各桌的 SDK 原票和存档原票，两桌均指向 4 号。三桌已结算牌局均通过这种计票复核。公开记录提供 SDK 票面、引文位置、投递标识和现场复核结果。未公开的原始记录只能在保有该牌桌数据时复查。
-
-在仓库根目录运行 `python3 -B -S singlebox/agents/6bots_undercover_game_profile/openai-agents-player/evidence/verify_free_table.py --player-games` 时，第一组输出单列本次部署。命令核对每桌使用的版本、玩家文件指纹、逐轮投票和终局回执。若本地六个运行文件的字节与记录不同，会提示历史版本。历史多版本批次、自助接入练习与可选本机主持均另列。
-
-全部开局共 6 次发言、3 次违规、6 张有效票、0 张明确弃权、0 张无效票、0 次救场。 对这 6 条已存档发言，现场另用原版裁判的 `check_text` 检查 BCS 收到的 SDK 原文，违规 0 次。
-
-第三桌 971da937 的 6 个工作流、39 个节点均完成。第三轮计票后仍有 3 席存活，观察截止时处在 AWAIT_NEXT_ROUND，未收到终局结果。小满 3 张票均有效。三轮发言在 BCS 中均为 13 字，原文检查均合规。三条存档各 46 字，裁判均记违规。两边确实不同，现有证据无法定位是哪一步改写，也无法证明文字改变导致了停顿。此桌不展示发言原文。离线脚本会按运行 ID 列出字数变化，并把未结算桌的违规计入全部开局。
-
-全部开局交付的 6 张票中，5 张首稿未通过，5 张触发了推理模式重试。玩家从接收到写入完成用时 8.372 至 13.054 秒。计时包含重试，不含原主持后续计票。每张票的运行 ID、事件顺序和耗时保存在 `vote_evidence[].delivery`。
-
-第四桌 1a5654b4 在第一轮发言结束、尚未开投时试用[对局中检查发言](README.md#核验自己牌桌的终局)。连续两次只读查询均显示 7/7 个节点完成，2 号小满交付和存档均为 15 字，逐字一致，裁判未记违规。两次退出码均为 1，表示牌局仍未结算。新增检查在玩家进程外运行，未改动参赛玩家或原主持。
+早期玩家 b5d95f28 四桌全部开局，其中三桌双端结算。两桌改写了票面，另有一桌在第三轮计票后停滞，三次发言入账后超长。失败仍列在[四桌逐轮记录与复算方法](https://github.com/cai-56/Avernet/blob/8049aa9521f28854f88953762fd61040b8aded3e/singlebox/agents/6bots_undercover_game_profile/openai-agents-player/VALIDATION.zh-CN.md#同一版本的原版六席复验)。
 
 ## 发送拥塞与隔离复测
 
@@ -218,6 +197,8 @@ source "$runtime/undercover-openai-agents/.venv/bin/activate" &&
 ```
 
 ## 旧版实验索引
+
+[8049aa95 完整快照](https://github.com/cai-56/Avernet/tree/8049aa9521f28854f88953762fd61040b8aded3e/singlebox/agents/6bots_undercover_game_profile/openai-agents-player)同时保留了早期可选主持、原始尝试记录、[历史批次核验脚本](https://github.com/cai-56/Avernet/blob/8049aa9521f28854f88953762fd61040b8aded3e/singlebox/agents/6bots_undercover_game_profile/openai-agents-player/evidence/verify_free_table.py)和原有反例测试。复核此前的直连失败、接入用时或辅助主持时，请在该提交的同一目录运行旧脚本。当前验收使用本页列出的玩家、三局记录及复算工具。
 
 当前目录保留运行、离线复核和自动测试使用的材料。以下旧版记录与当时的原始附件保留在固定提交 [`b14ebe38`](https://github.com/cai-56/Avernet/blob/b14ebe38ed25d6fca3a3925a201754d9a3d9dfe3/singlebox/agents/6bots_undercover_game_profile/openai-agents-player/VALIDATION.zh-CN.md)。各项使用的版本、模型、开局条件与覆盖范围不同，不合并计算。
 

@@ -4,7 +4,8 @@ import json
 import unittest
 
 from audit_referee import audit, vote_outcomes
-from test_referee_turn import HUMAN, MANAGER, SID, turn
+
+HUMAN, MANAGER, SID = "human_001", "本桌主持人", "bcs_grp_abc:12345678"
 
 
 def compiled(round_no=3, stage="pk", attempt=2, node="tally", sender="bcs_state_machine"):
@@ -14,7 +15,9 @@ def compiled(round_no=3, stage="pk", attempt=2, node="tally", sender="bcs_state_
             f'\n\n[Upstream Outputs]\n[{parent}_2]\n我投5号\n\n[{parent}_5]\n{{"vote":"我投2号"}}' +
             f"\n\n[Instruction]\nundercover.py {action} --session '<当前会话ID>' --round {round_no} "
             f"--stage {stage} --attempt {attempt} --json '<JSON>'")
-    prompt = turn(sender, body)["messages"][-1]["content"]
+    prompt = (f'<GroupContext>\nGroupContext.session_id: "{SID}"\nGroupContext.recipient: "{MANAGER}"\n'
+              f'</GroupContext>\n[BCS Group Context]\n- 你的角色: manager\n'
+              f'- 发送者bot_id: {sender}\n\n[消息内容]\n{body}')
     return {"type": "context.compiled", "runId": "trace-id", "data": {"prompt": prompt}}
 
 
@@ -24,6 +27,15 @@ class RefereeAuditTest(unittest.TestCase):
             "2": {"raw": "我投5号"}, "5": {"raw": '{"vote":"我投2号"}'}}}
         self.state = {"session_id": SID, "referee_uuid": MANAGER, "phase": "AWAIT_NEXT_ROUND",
                       "rounds": [{"round": 3, "pk": self.stage}]}
+
+    def test_reject_ambiguous_routes_and_worker_copies_of_a_manager_task(self):
+        from referee_nodes import delivery
+        prompt = compiled()["data"]["prompt"]
+        self.assertEqual(delivery([{"type": "text", "text": prompt}]).node, "tally")
+        for bad in (prompt.replace("manager", "worker"), prompt.replace("bcs_state_machine", HUMAN),
+                    prompt.replace("</GroupContext>", f'GroupContext.session_id: "{SID}"\n</GroupContext>'),
+                    prompt.replace("node_id: tally", "node_id: vote_3")):
+            self.assertIsNone(delivery(bad))
 
     def test_matches_exact_human_input_and_current_pk_attempt_only(self):
         stale = compiled(attempt=1)

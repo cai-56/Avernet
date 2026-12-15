@@ -6,8 +6,7 @@ import json
 from pathlib import Path
 import runpy
 
-from referee_nodes import adjudicate_text, submission
-from referee_turn import SESSION, delivery
+from referee_nodes import SESSION, adjudicate_text, delivery, submission
 
 
 def observed_inputs(events, session, referee):
@@ -22,7 +21,7 @@ def observed_inputs(events, session, referee):
         if event.get("type") != "context.compiled":
             continue
         origin = delivery(data.get("prompt"))
-        if not origin or not origin.node or (origin.session, origin.recipient) != (session, referee):
+        if not origin or (origin.session, origin.recipient) != (session, referee):
             continue
         task = submission(origin.body, origin.node)
         if not task:

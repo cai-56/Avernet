@@ -20,7 +20,7 @@ bash singlebox/agents/6bots_undercover_game_profile/openai-agents-player/join_ta
 
 原席在线时先自检模型的发言和 PK 投票。看到 `Xiaoman is online for games` 后，在工作台新建会话，加入真人席并按教程开始。终端可保持打开，结束时按 **Ctrl-C** 等待原席恢复。只有小满换进程。自定义目录加 `--runtime 绝对路径`，后续终端也要使用同一目录。若 `singlebox/.env.local` 引用外部环境变量，请先在当前终端设置。
 
-[分步启动、依赖缓存和接口配置](ADVANCED.zh-CN.md) · [原主持工具调用遇阻时的可选配置](ADVANCED.zh-CN.md#用本地模型选择主持动作)
+[分步启动、依赖缓存和接口配置](ADVANCED.zh-CN.md) · [原主持工具调用遇阻时的可选配置](ADVANCED.zh-CN.md#可选主持实验的固定版本)
 
 ## 30 分钟接入计时
 
