@@ -392,7 +392,7 @@ class AgentsPlayer:
         # ranking task and other providers keep their original settings.
         self.voter = self.long_response
         if model_api == "chat-completions" and model.casefold() == "spark-x2.6" and vote_reasoning == "auto":
-            self.voter = without_chat_reasoning(self.agent)
+            self.voter = without_chat_reasoning(self.card_matcher)
         # This Bot's seat and word from direct deliveries, keyed by canonical session.
         self.cards: OrderedDict[str, tuple[int | None, str]] = OrderedDict()
 

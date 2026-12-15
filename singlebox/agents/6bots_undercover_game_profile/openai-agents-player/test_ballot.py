@@ -121,6 +121,22 @@ class BallotTest(unittest.TestCase):
 
 
 class ChatBallotTest(unittest.IsolatedAsyncioTestCase):
+    async def test_spark_routes_only_multi_seat_or_cross_turn_ballots_to_direct_matching(self):
+        sparse = parse_task(VOTE.replace('{"round": 1}', json.dumps({"round": 1, "history": HISTORY[:1]})))
+        history = [{"round": 1, "speeches": {"1": "下雨了", "2": "我要出门", "3": "我怕淋湿"}}]
+        full = parse_task(VOTE.replace('{"round": 1}', json.dumps({"round": 1, "history": history})))
+        async with AsyncOpenAI(api_key="fixture", base_url="http://127.0.0.1/v1") as client:
+            player = AgentsPlayer(client, "Spark-X2.6", "chat-completions")
+            for task, draft, effort in ((sparse, '{"most_to_least":["E1","E2"]}', None),
+                                        (full, '{"lead":"E2","context":"E3"}', "none")):
+                response = SimpleNamespace(final_output_as=lambda _: draft)
+                with patch.object(Runner, "run", return_value=response) as run:
+                    self.assertEqual(await player(task, SESSION, lambda *a, **kw: None), "我投2号")
+                agent = run.await_args.args[0]
+                self.assertEqual(agent.instructions, player.card_matcher.instructions)
+                self.assertEqual(agent.model_settings.max_tokens, 512)
+                self.assertEqual((agent.model_settings.extra_body or {}).get("reasoning_effort"), effort)
+
     async def test_multiturn_spark_ballot_preserves_first_output_budget_and_respects_override(self):
         task = parse_task(VOTE.replace('{"round": 1}', json.dumps({"round": 1, "history": HISTORY})))
         response = SimpleNamespace(final_output_as=lambda _: '{"lead":"E2","context":"E3"}')
@@ -133,6 +149,7 @@ class ChatBallotTest(unittest.IsolatedAsyncioTestCase):
                     run.assert_awaited_once()
                     agent = run.await_args.args[0]
                     self.assertEqual((agent.model_settings.extra_body or {}).get("reasoning_effort"), expected)
+
     async def test_repeated_claim_requests_correction_before_voting(self):
         history = [HISTORY[0], {"round": 2, "speeches": [{"seat": 1, "text": "一直，要插着电！"}]}]
         task = parse_task(VOTE.replace('{"round": 1}', json.dumps({"round": 2, "history": history})))
