@@ -52,11 +52,11 @@ def settings() -> Settings:
     modes = ("auto", "provider", "none")
     parser.add_argument("--speech-reasoning", choices=modes, default=os.environ.get("OPENAI_SPEECH_REASONING", "auto"),
                         help="Reasoning for short Chat Completions speeches and eulogies (auto tunes Spark-X2.5-4B and X2.6)")
-    parser.add_argument("--vote-reasoning", choices=("auto", "none"), default=os.environ.get("OPENAI_VOTE_REASONING", "auto"),
-                        help="Use none on compatible Chat Completions models to keep the ballot budget for visible JSON")
+    parser.add_argument("--vote-reasoning", choices=modes, default=os.environ.get("OPENAI_VOTE_REASONING", "auto"),
+                        help="First Chat Completions ballot (auto tunes Spark-X2.6 citation votes)")
     args = parser.parse_args()
-    if args.vote_reasoning not in ("auto", "none"):
-        parser.error("OPENAI_VOTE_REASONING must be auto or none")
+    if args.vote_reasoning not in modes:
+        parser.error("OPENAI_VOTE_REASONING must be auto, provider or none")
     if args.vote_reasoning == "none" and args.model_api != "chat-completions":
         parser.error("--vote-reasoning none requires chat-completions")
     if args.speech_reasoning not in modes:

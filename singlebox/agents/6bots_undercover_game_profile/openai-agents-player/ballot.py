@@ -61,17 +61,23 @@ def ballot_instructions(clues: dict[str, Clue], choices: tuple[int, ...]) -> str
     for ref, clue in clues.items():
         by_seat.setdefault(clue.seat, []).append({"ref": ref, "turn": clue.turn, "text": clue.text})
     return (
-        "先逐席比较同一人的常规轮与 PK 发言，再对照自己的词和其他人的描述。"
-        "提交只含 lead 和 context 两个字段的私下 JSON 对象。lead 填最可疑的那条引文编号，"
-        "程序会投给它的作者。若同一人在两个不同回合的描述真正矛盾，context 填他的另一条引文编号。"
-        "若 lead 偏离其他人的共同描述，context 填另一席可作对照的引文编号。"
-        "若 lead 与本人词牌的具体特征相悖，context 填 null。"
-        "复述、标点变化、缺少细节、换角度和不同场景本身不是矛盾。不要把先投谁、说话长短当证据。"
-        "只填现有引文编号，不写座位号和推理过程。可用作 lead 的编号："
+        "逐席合看常规轮和 PK 的描述，找出多人的共同特征。优先选与共同特征冲突的具体动作、材质或用途。"
+        "若只有自己的词不合群，不要因此怀疑所有人。笼统、换场景、换角度或少说话都不足以判为矛盾。"
+        "只交一个 JSON 对象，两个字段都要有。lead 填最可疑的原话编号，程序投给作者。"
+        "context 优先填另一席支持共同特征的原话编号。仅在同一人两轮说法无法同时成立时才填同一人的另一句。"
+        "只与自己的词对照时填 null。不要写座位号、原文或解释。lead 只能从以下编号选："
         + "、".join(ref for ref, clue in clues.items() if clue.seat in choices)
         + "。按席位排列的公开引文如下。\n"
         + json.dumps(by_seat, ensure_ascii=False)
     )
+
+
+def unique_fields(pairs):
+    # json.loads otherwise lets a later choice silently replace an earlier one.
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("vote_evidence_json")
+    return fields
 
 
 def resolve_ballot(draft: str, choices: tuple[int, ...], clues: dict[str, Clue]) -> tuple[int, str, list[str]]:
@@ -83,14 +89,14 @@ def resolve_ballot(draft: str, choices: tuple[int, ...], clues: dict[str, Clue])
     if len(lines) >= 3 and lines[0].lower() in {"```", "```json"} and lines[-1] == "```":
         draft = "\n".join(lines[1:-1])
     try:
-        ballot = json.loads(draft)
+        ballot = json.loads(draft, object_pairs_hook=unique_fields)
     except ValueError:
         raise ValueError("vote_evidence_json") from None
     if not isinstance(ballot, dict):
         raise ValueError("vote_evidence_json")
     if sparse_turn(clues):
         ranked = ballot.get("most_to_least")
-        if (not isinstance(ranked, list) or len(ranked) != len(clues)
+        if (set(ballot) != {"most_to_least"} or not isinstance(ranked, list) or len(ranked) != len(clues)
                 or any(not isinstance(ref, str) for ref in ranked) or set(ranked) != set(clues)):
             raise ValueError("vote_evidence_ranking")
         against = next((ref for ref in reversed(ranked) if clues[ref].seat in choices), None)
@@ -100,7 +106,7 @@ def resolve_ballot(draft: str, choices: tuple[int, ...], clues: dict[str, Clue])
         contrast = next((ref for ref in ranked if clues[ref].seat != seat), None)
         return seat, "card", [against, contrast] if contrast else [against]
     lead, context = ballot.get("lead"), ballot.get("context")
-    if "context" not in ballot or not isinstance(lead, str) or lead not in clues:
+    if set(ballot) != {"lead", "context"} or not isinstance(lead, str) or lead not in clues:
         raise ValueError("vote_evidence_refs")
     first = clues[lead]
     if first.seat not in choices:

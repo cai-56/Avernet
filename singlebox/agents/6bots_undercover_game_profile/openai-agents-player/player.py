@@ -326,11 +326,9 @@ def vote_request(task: GameTask) -> tuple[str, dict[str, Clue]]:
     public = node_input(task)
 
     clues = public_clues(public.get("history"))
-    rule = "只有全部历轮均无可用描述或无合法目标时才弃权。" if task.allow_abstain else "本次是 PK 投票，禁止弃权。"
+    rule = "常规投票。" if task.allow_abstain else "PK 只能投给本轮候选，禁止弃权。"
     prompt = (
-        "依次看历轮发言有无前后矛盾、与自己词的特征不符、与其他玩家共同特征不相容。"
-        "证据弱或并列也从合法候选中选一人，不固定选最小号。话少、风格和钝度本身不算嫌疑。"
-        f"本人席位与词牌仅供私下判断，公开只交「我投N号」或规则允许的「我弃权」。{rule}\n"
+        f"{rule}比较前后矛盾、与自己词的特征不符和偏离多数的证据。并列时也选一位合法候选。\n"
         + json.dumps({
             "round": public.get("round") if type(public.get("round")) is int else None,
             "own_seat": task.seat,
@@ -349,7 +347,7 @@ def vote_request(task: GameTask) -> tuple[str, dict[str, Clue]]:
             [{"seat": clue.seat, "turn": clue.turn, "text": clue.text} for clue in clues.values()],
             ensure_ascii=False,
         )
-    return prompt + "\n没有候选席位的可引发言，按本节点规则直接提交票面。", {}
+    return prompt + "\n没有候选席位的可引发言，直接交「我投N号」或规则允许的「我弃权」。", {}
 
 
 def without_chat_reasoning(agent: Agent) -> Agent:
@@ -390,6 +388,11 @@ class AgentsPlayer:
         # for cross-turn ballots and a speech that exhausted its first budget.
         self.long_response = (self.agent.clone(model_settings=ModelSettings(store=False, max_tokens=1536))
                               if model_api == "responses" else self.agent)
+        # X2.6 exhausted 512 tokens on five of six citation ballots. The short
+        # ranking task and other providers keep their original settings.
+        self.voter = self.long_response
+        if model_api == "chat-completions" and model.casefold() == "spark-x2.6" and vote_reasoning == "auto":
+            self.voter = without_chat_reasoning(self.agent)
         # This Bot's seat and word from direct deliveries, keyed by canonical session.
         self.cards: OrderedDict[str, tuple[int | None, str]] = OrderedDict()
 
@@ -467,7 +470,7 @@ class AgentsPlayer:
             return f"我投{task.choices[0]}号"
         agent = self.speaker if task.kind in ("speech", "eulogy") else self.agent
         if clues:
-            agent = self.card_matcher if sparse_turn(clues) else self.long_response
+            agent = self.card_matcher if sparse_turn(clues) else self.voter
         if task.kind == "vote" and self.direct_votes:
             agent = without_chat_reasoning(agent)
         short_refs: dict[str, str] = {}
