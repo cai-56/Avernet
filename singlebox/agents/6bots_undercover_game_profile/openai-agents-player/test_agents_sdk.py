@@ -267,6 +267,30 @@ class AgentsSDKTest(unittest.IsolatedAsyncioTestCase):
                     self.assertIn("只回复一个引文编号", correction)
                     self.assertNotIn("只在家用", correction)
 
+    async def test_pk_short_prompt_cannot_cite_an_earlier_unshown_turn(self):
+        history = [{"round": 1, "speeches": {"1": "怕淋雨", "2": "随身带", "3": "只在家用"}},
+                   {"round": 1, "stage": "pk", "speeches": {"1": "下雨才用", "2": "天天带着"}}]
+        raw = VOTE.replace("第 1 轮投票", "第 1 轮 PK 投票").replace(
+            '{"round": 1}', json.dumps({"round": 1, "history": history}, ensure_ascii=False))
+        task = replace(parse_task(raw), deadline=time.monotonic() + 100)
+        async with AsyncOpenAI(api_key="fixture", base_url="http://127.0.0.1/v1") as client:
+            player = AgentsPlayer(client, "Spark-X2.6", "chat-completions")
+            for final in ('{"lead":"E1","context":null}', '{"lead":"E5","context":"E1"}', 'E1', 'E5'):
+                events = []
+                drafts = [SimpleNamespace(final_output_as=lambda _, value=value: value)
+                          for value in ("{}", "{}", final)]
+                with self.subTest(final=final), patch.object(Runner, "run", side_effect=drafts) as run:
+                    vote = player(task, SESSION, lambda event, **fields: events.append((event, fields)))
+                    if final == "E5":
+                        self.assertEqual(await vote, "我投2号")
+                        self.assertEqual(events[-1][1]["refs"], ["E5"])
+                    else:
+                        self.assertIn(await vote, ("我投1号", "我投2号"))
+                        self.assertEqual(events[-1][0], "fallback_pk_draw")
+                        self.assertNotIn("vote_evidence", [event for event, _ in events])
+                    shown = run.await_args.kwargs["input"].splitlines()[-1]
+                    self.assertEqual(set(json.loads(shown)), {"E4", "E5"})
+
     async def test_truncated_spark_vote_repairs_the_ballot_without_changing_the_first_draft(self):
         set_tracing_disabled(True)
         history = {"history": [{"round": 1, "speeches": [{"seat": 2, "text": "路边停电时会用到。"}]}]}

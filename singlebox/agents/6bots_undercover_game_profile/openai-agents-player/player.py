@@ -523,8 +523,10 @@ class AgentsPlayer:
                 if draft is None:
                     raise InvalidOutput("vote_model_output")
                 if clues:
-                    selected = draft.strip() if isinstance(draft, str) else ""
-                    if selected in short_refs:
+                    if short_refs:
+                        selected = draft.strip() if isinstance(draft, str) else ""
+                        if selected not in short_refs:
+                            raise InvalidOutput("vote_evidence_refs")
                         target, basis, refs = clues[selected].seat, "card", [selected]
                     else:
                         try:
