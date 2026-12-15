@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { handleChatSend, ownsBcsDelivery, resolveChatRunId } from './inbound-handler.js';
+import { undercoverArchiveHint } from './undercover-hint.js';
 import type { ChatSendParams } from './types.js';
 
 interface BcsDelivery {
@@ -7,29 +8,6 @@ interface BcsDelivery {
   recipient: string;
   hint?: string;
   matches?: (key: string) => boolean;
-}
-
-// Static format reminders only. Never repeat an upstream artifact, actor ID or
-// card in the header. The manager still submits the original command itself.
-function archiveHint(params: Partial<ChatSendParams>, id: string) {
-  const ctx = params.session_context;
-  if (ctx?.from_bot_id !== 'bcs_state_machine' || ctx.recipient_role !== 'manager' ||
-      ctx.session_id !== params.bcs_session_id || typeof ctx.message !== 'string') return;
-  const node = /^smnode-sm-[a-f0-9-]{36}-(collect|tally)-\d+$/.exec(id)?.[1];
-  if (!node || !ctx.message.startsWith('[State Machine Task]\nnode_id: ' + node + '\n')) return;
-  const parts = ctx.message.split(/\n\n\[(?:Input|Upstream Outputs|Instruction)\]\n/);
-  if (parts.length !== 4) return;
-  try {
-    if (JSON.parse(parts[1])?.game !== '谁是卧底') return;
-  } catch {
-    return;
-  }
-  if (node === 'collect' && parts[3].startsWith('【裁判节点 · 本轮发言汇总】')) {
-    return 'speeches-set --json 的键是座号字符串，值仅为对应 [speak_N] 下的原话字符串。不要复制 history 中的 player/text 对象。只播报裁判返回的遮蔽文本。';
-  }
-  if (node === 'tally' && parts[3].startsWith('【裁判节点 · 计票】')) {
-    return 'votes-set --json 逐席提交 [vote_N] 下的原文字符串，保留原标点和空格，不转成座号或身份 ID。结构化人类票也作为完整字符串。';
-  }
 }
 
 // Prompt hooks can run concurrently for different channels, accounts and turns.
@@ -46,7 +24,7 @@ export async function dispatchBcsChatSend(...args: Parameters<typeof handleChatS
   const sessionId = session.trim();
   const id = resolveChatRunId(request.id, params.idempotency_key);
   const delivery: BcsDelivery = {
-    sessionId, recipient, hint: archiveHint(params, id),
+    sessionId, recipient, hint: undercoverArchiveHint(params, id),
     matches: key => ownsBcsDelivery(id, client, key, sessionId),
   };
   try {

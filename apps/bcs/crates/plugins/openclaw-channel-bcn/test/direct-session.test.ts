@@ -120,7 +120,13 @@ describe('BCS direct-chat sessions', () => {
     await send(true, { session_id: 'other' });
     await send(true, { message: 'other' });
     await send(false, {}, true);
-    assert.equal(seen.length, 7);
+    const tally = '[State Machine Task]\nnode_id: tally\ndisplay_name: test\n\n[Input]\n' +
+      '{"game":"谁是卧底"}\n\n[Upstream Outputs]\n[vote_1]\n我投3号\n\n[Instruction]\n【裁判节点 · 计票】';
+    await send(true, { message: tally.replace('[Input]', '[Instruction]') });
+    await send(true, { message: tally.replace('[Upstream Outputs]', '[Input]') });
+    await send(true, { message: tally.replace('[Instruction]', '[Upstream Outputs]') });
+    await send(true, { message: tally.replace('{"game":"谁是卧底"}', '{bad}') });
+    assert.equal(seen.length, 11);
     for (const s of seen.slice(2)) assert.doesNotMatch(s, /speeches-set|votes-set/);
     assert.equal(prompt!({}, { sessionKey }), undefined);
   });
