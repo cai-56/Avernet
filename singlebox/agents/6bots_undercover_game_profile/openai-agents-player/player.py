@@ -13,7 +13,8 @@ import re
 import time
 from typing import TYPE_CHECKING
 
-from ballot import Clue, ballot_instructions, public_clues, resolve_ballot, sparse_turn, speech_fingerprint
+from ballot import (Clue, ballot_instructions, first_turn_vote, public_clues, resolve_ballot,
+                    sparse_turn, speech_fingerprint)
 
 # The wire and rule tests use the same parser without installing a model client.
 if TYPE_CHECKING:
@@ -324,8 +325,16 @@ def reserve_vote(task: GameTask, session_id: str) -> ReserveVote | None:
 def vote_request(task: GameTask) -> tuple[str, dict[str, Clue]]:
     """Index only the published speech history in the vote node's Input."""
     public = node_input(task)
-
     clues = public_clues(public.get("history"))
+    eligible = {ref: clue for ref, clue in clues.items() if clue.seat in task.choices}
+    # Preserve the public reference numbers. The first turn has no prior claims to compare.
+    if (task.allow_abstain and task.word and type(public.get("round")) is int and public["round"] == 1
+            and len({c.seat for c in eligible.values()}) >= 3
+            and all(c.turn == "1.regular" for c in clues.values())):
+        return first_turn_vote(task.word, eligible), eligible
+    if eligible and sparse_turn(clues):
+        return f"给定的物品或概念是【{task.word}】。\n" + ballot_instructions(clues, task.choices), clues
+
     rule = "常规投票。" if task.allow_abstain else "PK 只能投给本轮候选，禁止弃权。"
     prompt = (
         f"{rule}比较前后矛盾、与自己词的特征不符和偏离多数的证据。并列时也选一位合法候选。\n"
@@ -336,9 +345,7 @@ def vote_request(task: GameTask) -> tuple[str, dict[str, Clue]]:
             "eligible_seats": task.choices,
         }, ensure_ascii=False)
     )
-    if any(clue.seat in task.choices for clue in clues.values()):
-        if sparse_turn(clues):
-            return f"给定的物品或概念是【{task.word}】。\n" + ballot_instructions(clues, task.choices), clues
+    if eligible:
         return prompt + "\n" + ballot_instructions(clues, task.choices), clues
     if not clues and task.allow_abstain:
         return "", {}

@@ -21,6 +21,27 @@ HISTORY = [
 
 
 class BallotTest(unittest.TestCase):
+    def test_first_round_uses_only_eligible_public_lines_without_renumbering(self):
+        history = [{"round": 1, "speeches": {"1": "开门常见", "4": "自己的发言", "2": "能遮雨",
+                                             "3": {"display": "记得带", "raw": "未公开"}, "5": "不可投"}}]
+        raw = VOTE.replace("可以投：1号、2号", "可以投：1号、2号、3号").replace(
+            '{"round": 1}', json.dumps({"round": 1, "history": history}))
+        task = parse_task(raw)
+        prompt, clues = vote_request(task)
+        self.assertIn(task.word, prompt)
+        self.assertEqual(json.loads(prompt.splitlines()[-1]), {"E1": "开门常见", "E3": "能遮雨", "E4": "记得带"})
+        self.assertEqual(resolve_ballot('{"lead":"E4","context":"E1"}', task.choices, clues),
+                         (3, "comparison", ["E4", "E1"]))
+        for hidden in ("自己的发言", "未公开", "不可投", "own_seat", "eligible_seats", "PK"):
+            self.assertNotIn(hidden, prompt)
+        with self.assertRaisesRegex(ValueError, "vote_evidence_refs"):
+            resolve_ballot('{"lead":"E1","context":"E2"}', task.choices, clues)
+
+        # A PK node may carry only the ordinary turn. Its instruction still takes precedence.
+        pk_text, pk_clues = vote_request(parse_task(raw.replace("第 1 轮投票", "第 1 轮 PK 投票")))
+        self.assertIn("PK 只能投给本轮候选", pk_text)
+        self.assertEqual(pk_clues, public_clues(history))
+
     def test_ambiguous_or_overridden_private_decisions_never_pick_a_seat(self):
         clues = public_clues(HISTORY)
         for draft in ('{"lead":"E1","lead":"E2","context":null}',
