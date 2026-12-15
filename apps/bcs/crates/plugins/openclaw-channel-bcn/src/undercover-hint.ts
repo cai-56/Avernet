@@ -8,10 +8,12 @@ export function undercoverArchiveHint(params: Partial<ChatSendParams>, id: strin
       ctx.session_id !== params.bcs_session_id || typeof ctx.message !== 'string') return;
   const node = /^smnode-sm-[a-f0-9-]{36}-(collect|tally)-\d+$/.exec(id)?.[1];
   if (!node || !ctx.message.startsWith('[State Machine Task]\nnode_id: ' + node + '\n')) return;
-  const parts = ctx.message.split(/\n\n\[(Input|Upstream Outputs|Instruction)\]\n/);
+  // Leave the following newline in place so adjacent duplicate headers are seen.
+  const parts = ctx.message.split(/\n\[(Input|Upstream Outputs|Instruction)\](?=\n)/);
   if (parts.length !== 7 || parts[1] !== 'Input' || parts[3] !== 'Upstream Outputs' || parts[5] !== 'Instruction') return;
+  if (![ parts[0], parts[2], parts[4] ].every(part => part.endsWith('\n'))) return;
   const input = parts[2];
-  const instruction = parts[6];
+  const instruction = parts[6].slice(1);
   try {
     if (JSON.parse(input)?.game !== '谁是卧底') return;
   } catch {

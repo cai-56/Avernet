@@ -126,7 +126,13 @@ describe('BCS direct-chat sessions', () => {
     await send(true, { message: tally.replace('[Upstream Outputs]', '[Input]') });
     await send(true, { message: tally.replace('[Instruction]', '[Upstream Outputs]') });
     await send(true, { message: tally.replace('{"game":"谁是卧底"}', '{bad}') });
-    assert.equal(seen.length, 11);
+    for (const section of [ 'Input', 'Upstream Outputs', 'Instruction' ]) {
+      for (const gap of [ '\n', '\n\n' ]) {
+        await send(true, { message: tally.replace('[Upstream Outputs]', '[Upstream Outputs]' + gap + '[' + section + ']') });
+      }
+    }
+    await send(true, { message: tally.replace('\n\n[Instruction]', '\n[Instruction]') });
+    assert.equal(seen.length, 18);
     for (const s of seen.slice(2)) assert.doesNotMatch(s, /speeches-set|votes-set/);
     assert.equal(prompt!({}, { sessionKey }), undefined);
   });
