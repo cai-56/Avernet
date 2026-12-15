@@ -11,7 +11,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from ballot import public_clues, resolve_ballot, sparse_turn
+from ballot import opening_clues, public_clues, resolve_ballot, sparse_turn
 from referee_nodes import adjudicate_text
 
 REFEREE = Path(__file__).resolve().parents[2] / "referee/skills/undercover-game-referee/scripts/undercover.py"
@@ -132,6 +132,8 @@ def vote_source(action, game, choices, target, pk):
     if kind != "vote_evidence":
         return {"decision": kind}
     clues = public_clues(game["history"])
+    if not pk:
+        clues = opening_clues(clues, choices, game["round"]) or clues
     refs = action.get("refs")
     if (not isinstance(refs, list) or len(refs) not in (1, 2) or any(not isinstance(r, str) or r not in clues for r in refs)
             or clues[refs[0]].seat != target):

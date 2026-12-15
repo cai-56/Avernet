@@ -258,4 +258,6 @@ python evidence/replay_ballots.py --pairs --compare-player-dir "$previous"
 
 离线报告的 `group` 对应[验收表](VALIDATION.zh-CN.md#投票决策对照)。同一个输入的实测按 `runs` 分组，`eligible` 排除小满是卧底或卧底不可选的票，`both` 统计交换前后均命中的题数。只有构造题提供牌词。历史实桌能复核当时的引文与候选，无法重新调用原词牌。
 
+`check_result.py --player-log` 按当前玩家可见的引文复查。早期小满的首轮对照句可能引用本人，请用生成该日志时的提交复查。随仓库分发的历史桌由 `verify_archive.py` 按各自版本核对。
+
 更新已核验牌局后，在玩家目录运行 `python3 -B -S evidence/verify_archive.py --refresh-spectator`。所有存档校验通过后，脚本只替换 `spectator.html` 内嵌的对局数据。用 `python3 -B -S -m unittest test_spectator` 检查页面与记录能否逐轮对应。

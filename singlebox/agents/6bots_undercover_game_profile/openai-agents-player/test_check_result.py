@@ -7,7 +7,7 @@ import shutil
 from tempfile import TemporaryDirectory
 import unittest
 
-from evidence.check_result import REFEREE, check_result, player_receipt, referee_rules
+from evidence.check_result import REFEREE, check_result, player_receipt, referee_rules, vote_source
 
 
 class PublishedResultTest(unittest.TestCase):
@@ -195,6 +195,16 @@ class PlayerReceiptTest(unittest.TestCase):
     def check(self, *, counted_votes=False):
         self.log.write_text("unrelated message\n" + "\n".join(map(json.dumps, self.events)), encoding="utf-8")
         return player_receipt(self.state, self.seat, self.log, self.cli, self.judge, counted_votes=counted_votes)
+
+    def test_live_receipt_checks_the_context_against_the_actual_opening_choices(self):
+        game = {"round": 1, "history": [{"round": 1, "speeches": {"1": "本人", "2": "甲", "3": "乙", "4": "丙"}}]}
+        action = dict(event="vote_evidence", seat=2, basis="comparison", refs=["E2", "E1"])
+        with self.assertRaisesRegex(ValueError, "cited public speech"):
+            vote_source(action, game, (2, 3, 4), 2, False)
+        for choices, pk in (((2, 3), False), ((2, 3, 4), True)):
+            self.assertEqual(vote_source(action, game, choices, 2, pk)["refs"], action["refs"])
+        action["refs"][1] = "E4"
+        self.assertEqual(vote_source(action, game, (2, 3, 4), 2, False)["refs"], action["refs"])
 
     def test_missing_decision_fails_only_when_an_eligible_quote_was_available(self):
         self.events = [e for e in self.events if e["event"] != "vote_evidence"]
