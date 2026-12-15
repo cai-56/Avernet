@@ -47,6 +47,29 @@ def leaders(votes, living, candidates, pk):
     return sorted(int(s) for s, count in counts.items() if count == highest), dict(counts)
 
 
+def ballot_state(living, speakers, pk):
+    return {"seats": [{"seat": s, "alive": True, "kind": "bot", "bot_uuid": f"seat-{s}",
+                       "display": f"{s}号"} for s in living],
+            "rounds": [{"pk": {"order": speakers}} if pk else {}]}
+
+
+def public_text(sid, flow, seats, speakers, pk, parse):
+    """Rebuild both observed digests from public turns of a completed game."""
+    lines = flow["public"]
+    require(set(lines) == set(map(str, seats)) and all(isinstance(v, str) and v for v in lines.values()),
+            "Missing public turn")
+    raw = json.dumps([sid, flow["run"], lines], ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    require(flow["sha256"] == [hashlib.sha256(raw.encode()).hexdigest()] * 2, "Public text differs from handoff")
+    if flow["kind"] == "speak":
+        require(flow["lengths"] == {s: [len(v), len(v)] for s, v in lines.items()}, "Wrong speech lengths")
+        return
+    state = ballot_state(seats, speakers, pk)
+    for s, text in lines.items():
+        target, note = parse(state, int(s), text)
+        value = target if target else ("abstain" if note == "弃权" else "invalid")
+        require(value == flow["original"][s], "Public ballot differs from the referee target")
+
+
 def sdk_turn(flow, seat, living, speakers, pk, parse, stats):
     kind = flow["kind"]
     sdk = flow.get("sdk")
@@ -56,15 +79,15 @@ def sdk_turn(flow, seat, living, speakers, pk, parse, stats):
         return
     events = sdk["events"]
     prefix = f"smnode-{flow['run']}-{kind}_{seat}-"
-    require(re.fullmatch(re.escape(prefix) + r"\d+", sdk["delivery"]) and sdk["elapsed_ms"] >= 0
+    require(sdk["delivery"] == prefix + "0" and type(sdk["elapsed_ms"]) is int and sdk["elapsed_ms"] >= 0
             and events[0] == "accepted" and events[-1] == "final"
             and not set(events[1:-1]) & {"accepted", "final", "error", "aborted"}, "Invalid delivery order")
     decisions = [e for e in events if e in DECISIONS]
     if kind == "speak":
-        require(not decisions, "Speech attributed to a ballot decision")
+        require(not decisions and "cited_seat" not in sdk, "Speech attributed to a ballot decision")
         violation = sdk["source_violation"]
         require(type(violation) is bool and (violation or flow["lengths"][str(seat)][0] <= 25)
-                and (not violation or seat in flow["changed"] or seat in flow["violations"]),
+                and (seat in flow["changed"] or violation == (seat in flow["violations"])),
                 "Speech ruling differs from the source")
         stats["speeches"] += 1
         stats["source_violations"] += int(sdk["source_violation"])
@@ -72,8 +95,7 @@ def sdk_turn(flow, seat, living, speakers, pk, parse, stats):
         stats["pk_speeches"] += int(pk)
         return
     require(len(decisions) == 1, "Missing or repeated ballot decision")
-    state = {"seats": [{"seat": s, "alive": True, "kind": "bot", "bot_uuid": f"seat-{s}", "display": f"{s}号"} for s in living],
-             "rounds": [{"pk": {"order": speakers}} if pk else {}]}
+    state = ballot_state(living, speakers, pk)
     target, note = parse(state, seat, sdk["ballot"])
     original, archived = (flow[k][str(seat)] for k in ("original", "counted"))
     require(original == archived and
@@ -82,9 +104,15 @@ def sdk_turn(flow, seat, living, speakers, pk, parse, stats):
             "Player ballot differs from the recorded decision")
     choice = decisions[0]
     eligible = set(speakers) - {seat}
+    # These canonical SDK ballots are shorter than the referee's overflow
+    # exception. A violation on unchanged text cannot yield a counted vote.
+    require(seat in flow["changed"] or seat not in flow["violations"], "Contradictory SDK vote ruling")
+    require(("cited_seat" in sdk) == (choice == "vote_evidence"), "Unexpected or missing citation")
     if choice == "vote_evidence":
-        require(target in eligible and sdk.get("cited_seat") == target and (not pk or len(eligible) > 1),
+        require(target in eligible and type(sdk["cited_seat"]) is int and sdk["cited_seat"] == target
+                and (not pk or len(eligible) > 1),
                 "Wrong cited seat or forced PK attributed to a free choice")
+        stats["pk_cited_votes"] += int(pk)
     elif choice == "fallback_abstain":
         require(not pk and original == "abstain", "PK abstention")
     else:
@@ -146,6 +174,11 @@ def replay(table, seen, parse):
         stats["traced"] += len(traced)
         stats["sdk_traced"] += int(seat in traced)
         sdk_turn(flow, seat, living, speakers, pk, parse, stats)
+        if "public" in flow:
+            public_text(sid, flow, seats, speakers, pk, parse)
+            stats["public_turns"] += len(seats)
+            if kind == "vote" and seat in seats:
+                require(flow["sdk"]["ballot"] == flow["public"][str(seat)], "Different SDK ballot text")
         if kind == "speak":
             require(set(flow["lengths"]) == set(map(str, speakers)), "Missing speech length")
             bold = flow.get("dropped_outer_bold", [])
@@ -297,38 +330,74 @@ def verify(data):
     # Bind the published comparison to replayed observations, including the separate
     # terminal-only table and the build in which the natural PK actually occurred.
     fields = ("finished", "terminal_only", "not_started", "nodes", "traced", "handoffs", "changed",
-              "sdk_strict", "all_verbatim", "speeches", "speech_violations", "valid_votes", "natural_pk")
-    expected = ((4, 0, 2, 73, 58, 58, 6, 3, 3, 5, 1, 5, 0),
-                (3, 1, 0, 89, 68, 68, 1, 2, 2, 6, 0, 7, 1),
-                (3, 0, 0, 58, 46, 46, 0, 3, 3, 4, 0, 4, 0))
+              "sdk_strict", "all_verbatim", "speeches", "speech_violations", "valid_votes",
+              "natural_pk", "pk_cited_votes")
+    expected = ((4, 0, 2, 73, 58, 58, 6, 3, 3, 5, 1, 5, 0, 0),
+                (3, 1, 0, 89, 68, 68, 1, 2, 2, 6, 0, 7, 1, 1),
+                (3, 0, 0, 58, 46, 46, 0, 3, 3, 4, 0, 4, 0, 0))
     for version, counts, row in zip(VERSIONS, stats, expected):
         for name, total in zip(fields, row):
             require(counts[name] == total, f"{version[:8]} {name}: expected {total}, got {counts[name]}")
+        require(counts["vote_evidence"] == counts["valid_votes"], "Unexpected source for a published SDK ballot")
     return stats
 
 
-def verify_continuous(series, history):
-    """Replay both games from the same worker lifetime, apart from the earlier deployments."""
-    require(series["version"] == "404c6e3a49449087b8381ada04fdab3ff20e9fc0"
+def _continuous(series, earlier, version, sessions, expected):
+    """Reconcile consecutive games without reusing a graph from another batch."""
+    require(series["version"] == version
             and series["model"] == "Spark-X2.6" and series["stock_referee"] is True
             and series["human"] == "automated" and type(series["deployments"]) is int
-            and series["deployments"] == 1 and len(series["tables"]) == 2,
+            and series["deployments"] == 1 and len(series["tables"]) == len(sessions),
             "Wrong continuous-play setup")
-    seen = {f["run"] for group in history["series"] for table in group["tables"]
+    seen = {f["run"] for group in earlier for table in group["tables"]
             for f in table.get("flows", table.get("graphs", []))}
     parse = runpy.run_path(str(REFEREE))["parse_vote"]
     counts = Counter()
     last = 0
-    for i, (table, sid) in enumerate(zip(series["tables"], ("13dc6eb6", "4c76ea99")), 1):
+    for i, (table, sid) in enumerate(zip(series["tables"], sessions), 1):
         require(table["session"] == sid and table["attempt"] == i and table["start_ms"] > last
                 and table["format_hints"] == ["speak", "vote"] and table.get("revealed")
                 and all("sha256" in f for f in table["flows"]), "Wrong session or missing handoff")
         counts.update(replay(table, seen, parse))
         last = table["flows"][-1]["time"]
-    expected = dict(finished=2, sdk_strict=2, all_verbatim=2, nodes=43, traced=34, handoffs=34,
-                    speeches=3, speech_violations=0, valid_votes=3, natural_pk=0)
     for name, total in expected.items():
         require(counts[name] == total, f"Continuous play: unexpected {name}")
+    return counts
+
+
+def verify_continuous(series, history):
+    return _continuous(series, history["series"], "404c6e3a49449087b8381ada04fdab3ff20e9fc0",
+                       ("13dc6eb6", "4c76ea99"),
+                       dict(finished=2, sdk_strict=2, all_verbatim=2, nodes=43, traced=34, handoffs=34,
+                            speeches=3, speech_violations=0, valid_votes=3, vote_evidence=3, natural_pk=0))
+
+
+def verify_triple(series, history, pair):
+    """Recreate the six decisions from the public history available at each vote."""
+    counts = _continuous(series, [*history["series"], pair], "9842616df4926c7b56a95d7c323f9dd7b1e710d7",
+                         ("e74df414", "3da67042", "0c6c6029"),
+                         dict(finished=3, sdk_strict=3, all_verbatim=3, nodes=85, traced=67, handoffs=67,
+                              public_turns=67, speeches=6, speech_violations=0, valid_votes=6, vote_evidence=6,
+                              natural_pk=1, pk_speeches=1, pk_votes=1, pk_cited_votes=1))
+    engine = runpy.run_path(str(HERE.parent / "ballot.py"))
+    for table in series["tables"]:
+        prior = []
+        for flow in table["flows"]:
+            if flow["kind"] == "speak":
+                # Clue identifiers follow speaking order, not JSON object key order.
+                lines = [{"seat": int(s), "text": v} for s, v in sorted(flow["public"].items())]
+                prior.append(dict(speeches=lines, round=flow["round"], stage=flow["stage"]))
+                continue
+            sdk = flow["sdk"]
+            lead, context = sdk["refs"]
+            draft = json.dumps(dict(lead=lead, context=context))
+            choices = tuple(s for s in flow["order"] if s != table["seat"])
+            decision = engine["resolve_ballot"](draft, choices, engine["public_clues"](prior))
+            require(decision == (sdk["cited_seat"], sdk["basis"], sdk["refs"]), "Wrong public citation")
+    # Pin exact observations too, including equivalent changes to both sides of a handoff.
+    raw = json.dumps(series, sort_keys=True, separators=(",", ":")).encode()
+    require(hashlib.sha256(raw).hexdigest() == "308dd5eac716c4521023c704c38ea3c879893b234610b63976f9aaf97eb63a57",
+            "Published continuous games changed")
     return counts
 
 
@@ -340,3 +409,10 @@ if __name__ == "__main__":
         print(series["version"][:8], json.dumps(stats, sort_keys=True))
     pair = json.loads((HERE / "continuous-games.json").read_text(encoding="utf-8"))
     print(pair["version"][:8], "continuous", json.dumps(verify_continuous(pair, data), sort_keys=True))
+    triple = json.loads((HERE / "stock-dec15.json").read_text(encoding="utf-8"))
+    print(triple["version"][:8], "continuous", json.dumps(verify_triple(triple, data, pair), sort_keys=True))
+    for table in triple["tables"]:
+        for flow in table["flows"]:
+            if flow["kind"] == "vote":
+                print(table["session"], flow["round"], flow["stage"], flow["counts"],
+                      flow["sdk"]["ballot"], flow["sdk"]["refs"], "out", flow["eliminated"])

@@ -64,7 +64,7 @@
 </head>
 <body>
   <header><div class="wrap mast">
-    <div><h1>谁是卧底</h1><p class="subtitle">观众席 · 三桌真实对局的公开发言</p></div>
+    <div><h1>谁是卧底</h1><p class="subtitle">观众席 · 六桌实战的公开发言</p></div>
     <label class="table-select">选择牌桌<select id="table"></select></label>
   </div></header>
   <main class="wrap">
@@ -84,6 +84,18 @@
     <noscript>请在浏览器中启用 JavaScript，然后重新打开本页。</noscript>
   </main>
   <script type="application/json" id="matches">[
+    {"source":"0c6c6029","worker":5,"result":"原桌平民获胜。","undercover":2,"rounds":[
+      {"round":1,"stage":"regular","speeches":[[1,"日常生活中偶尔会碰见它。"],[2,"常放洗漱台上，个头不大。"],[3,"金属质感，捏一下用着干脆利落。"],[4,"一按下去那声，比啥都解压"],[5,"剪完硬边，指尖会清爽许多"],[6,"打理自己时，随手就会用到它"]],"ballots":[[1,4],[2,5],[3,4],[4,5],[5,1],[6,1]],"out":null,"tied":true,"refs":["E1","E2"]},
+      {"round":1,"stage":"pk","speeches":[[1,"有经验的人比较容易认出来。"],[4,"脏了水洗一下，晾干又接着用"],[5,"握住硬边细修，指尖顿时利落起来"]],"ballots":[[1,4],[2,5],[3,5],[4,1],[5,4],[6,1]],"out":null,"tied":true,"refs":["E4","E8"]},
+      {"round":2,"stage":"regular","speeches":[[1,"换一个场景感受会不一样。"],[2,"用一回，那清爽劲儿能记好几天。"],[3,"往包里一塞，需要时随手就掏出来。"],[4,"捏住两头一合，中间那刃利落收场"],[5,"泡完澡后，顺手就把它摆回原位"],[6,"用上几年，也不怎么见它出毛病"]],"ballots":[[1,3],[2,5],[3,1],[4,1],[5,2],[6,1]],"out":1,"tied":false,"refs":["E11","E5"]},
+      {"round":3,"stage":"regular","speeches":[[2,"握着推几下，用的地方就利落。"],[3,"一压一合，硬边就断开了。"],[4,"你松手那一下，它自个就弹回来了"],[5,"打完球用它收收长出来的尖头"],[6,"模样不起眼，用着倒挺顺手"]],"ballots":[[2,5],[3,4],[4,2],[5,2],[6,2]],"out":2,"tied":false,"refs":["E11","E16"]}
+    ]},
+    {"source":"3da67042","worker":3,"result":"原桌平民获胜。","undercover":1,"rounds":[
+      {"round":1,"stage":"regular","speeches":[[1,"方方正正一个大家伙，平时就待在角落"],[2,"出门前总想着背上它，一路跟着走"],[3,"上课前把它往桌上一摆，装满就走"],[4,"个头不小，平时挂在墙边或椅背上"],[5,"遇到合适场合才容易想起它。"],[6,"不重不轻，用完随手一搁"]],"ballots":[[1,3],[2,1],[3,5],[4,1],[5,3],[6,1]],"out":1,"tied":false,"refs":["E5","E2"]}
+    ]},
+    {"source":"e74df414","worker":2,"result":"原桌平民获胜。","undercover":4,"rounds":[
+      {"round":1,"stage":"regular","speeches":[[1,"正式训练场合常出现的人"],[2,"体育馆里常被围住问动作的人"],[3,"总在边上守着，看差不多了才开口的人"],[4,"一群人要出头，第一个被推上台面的"],[5,"有经验的人比较容易认出来。"],[6,"照他说的做完，心里就踏实了"]],"ballots":[[1,4],[2,4],[3,4],[4,5],[5,4],[6,4]],"out":4,"tied":false,"refs":["E4","E1"]}
+    ]},
     {"source":"971afe47","worker":3,"result":"原桌平民获胜。","undercover":5,"rounds":[
       {"round":1,"stage":"regular","speeches":[[1,"天气热时，人们更容易想到它"],[2,"通常在饭后或休息时会碰到，颜色也不一定一样。"],[3,"常见的是装在透明容器里，摆放时高低不一"],[4,"喝完嘴里常会留下一点甜味"],[5,"分量通常有大有小"],[6,"早餐常倒一小杯，配着刚烤好的面包。"]],"ballots":[[1,3],[2,1],[3,1],[4,5],[5,6],[6,5]],"out":null,"tied":true},
       {"round":1,"stage":"pk","speeches":[[1,"放置一段时间后，状态可能会发生变化"],[5,"有时表面会留下一层细小泡沫"]],"ballots":[[1,5],[2,5],[3,1],[4,1],[5,1],[6,5]],"out":null,"tied":true},
@@ -113,7 +125,7 @@
     }
     const table = byId("table"), action = byId("action"), log = byId("log");
     const pass = byId("pass").querySelector("input");
-    games.forEach((g, i) => table.add(new Option("牌桌 " + (i + 1), String(i))));
+    games.forEach((g, i) => table.add(new Option((g.rounds[0].refs ? "默认桌 " : "历史桌 ") + g.source, String(i))));
     function selectSeat(seat) {
       const s = states[table.selectedIndex];
       s.pick = seat;
@@ -158,6 +170,18 @@
         const xiaoman = r.ballots.find(v => v[0] === game.worker);
         log.append(element("p", "你的票 · " + ballot(pick)));
         if (xiaoman) log.append(element("p", "原局小满的票 · " + ballot(xiaoman[1])));
+        if (r.refs) {
+          const seen = game.rounds.slice(0, state.index + 1).flatMap(turn =>
+            turn.speeches.map(([seat, text]) => ({ turn, seat, text })));
+          const quotes = element("section", undefined, "prior");
+          quotes.append(element("strong", "小满这张票引用的发言"));
+          for (const ref of r.refs) {
+            const { turn, seat, text } = seen[Number(ref.slice(1)) - 1];
+            quotes.append(element("p", ref + " · " + titleOf(turn) + " · " + seat + " 号"));
+            quotes.append(element("p", "「" + text + "」"));
+          }
+          log.append(quotes);
+        }
         for (const [voter, target] of r.ballots) byId("votes").append(element("p", voteText(voter, target)));
         if (r.out !== null) log.append(element("p", "原桌投出了 " + r.out + " 号。"));
         else if (r.tied) log.append(element("p", "原桌平票。"));

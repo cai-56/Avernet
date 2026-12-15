@@ -71,20 +71,24 @@ test -f "$mixed/xiaoman-only/bots.json" &&
 
 ## 复核实测结果
 
-仓库内原裁判和 Python 3.10+ 标准库即可离线复算，无需 SDK、模型或凭据。在 Linux、macOS 或 WSL 的仓库根目录运行以下命令。Windows 原生 Python 可运行第一条复算，换席测试需要 POSIX 文件锁。
+仓库内原裁判和 Python 3.10+ 标准库即可离线复算，无需 SDK、模型或凭据。在 Linux、macOS 或 WSL 的仓库根目录运行以下命令。Windows 原生 Python 可运行前两条复算，换席测试需要 POSIX 文件锁。
 
 ```bash
 example=singlebox/agents/6bots_undercover_game_profile/openai-agents-player
 python3 -B -S "$example/evidence/verify_archive.py"
-(cd "$example" && python3 -B -S -m unittest test_stock_replay test_check_result test_check_join test_first_use)
+python3 -B -S "$example/evidence/verify_recovery.py"
+(cd "$example" && python3 -B -S -m unittest test_stock_replay test_check_result test_check_join test_first_use test_spectator)
 ```
 
 | 实测批次 | 逐字核对和裁判结果 |
 | --- | --- |
+| [默认三局 `9842616d`](VALIDATION.zh-CN.md#默认三局与三人-pk) | 一次换席，3/3 双端结算，85 个节点，公开发言 32/32、选票 35/35 逐字一致。小满发言 6 次无违规，6 张引文票均有效。第三局小满参加 PK 发言和复投，常规及复投均为 2 比 2 比 2 |
 | 连续两局 `404c6e3a` | 同一进程从 1 号平民换到 5 号卧底。两局双端结算，43 个完成节点。全席交接 34/34 一致，小满 3 次发言无违规，3 票有效，均有重试，无 PK |
 | 纯文本版 `d0eef893` | 3 次部署、3 桌双端结算、58 个完成节点。全席发言 23/23、票面 23/23 一致。小满 4 次发言无违规，4 票有效，未触发 PK |
 | 主持提示版 `19185788` | `e2fe1208` 第三轮两次 2 比 2。小满投出 PK 票，未参加 PK 发言。主持去掉一句发言的整句加粗标记，严格核验记失败 |
 | 对照版 `b2991cf3` | 一轮六份发言以对象形式入账，小满的 15 字变成 48 字，原裁判判超长。另有两次在开局前中止 |
+
+[单节点断线实测](VALIDATION.zh-CN.md#真实-bcs-单节点断线)中，允许第二次派发的 BCS 工作流在实模断线后 10/10 完成。另用固定输出测试旧票晚到，5/5 只收到新票。原版牌桌每个节点只派发一次，不能据此推断整局能自动恢复。
 
 [连续两局](VALIDATION.zh-CN.md#同一进程连续两局) · [断线后重投](VALIDATION.zh-CN.md#断线后重投) · [按版本看全部尝试和原文差异](VALIDATION.zh-CN.md#原版六席的存档与-pk-复核) · [发送拥塞、取消和迟到测试](VALIDATION.zh-CN.md#发送拥塞与隔离复测)
 
@@ -113,9 +117,9 @@ python3 "$example/audit_referee.py" "$state"
 
 ## 先在观众席投一票
 
-在本地浏览器打开观众席，就能试玩三桌已经结束的真实对局。在 GitHub 文件页点右上角的 **Download raw file**，保存为 `spectator.html` 后双击打开。页面离线运行，首次体验无需安装依赖或配置模型。[打开观众席](spectator.html)
+观众席收录三桌默认实战和三桌历史对局。在 GitHub 文件页点右上角的 **Download raw file**，保存为 `spectator.html` 后双击打开。页面离线运行，首次体验无需安装依赖或配置模型。[打开观众席](spectator.html)
 
-先读本轮发言，选中怀疑的席位，锁票后对照原桌票数和当时小满的选择。平票时可以读到 PK 玩家的辩解，也能翻回之前的原话。你的判断单独记分，原局沿当时的票型推进，到终局揭晓卧底。每张桌子的进度在本次打开页面期间保留。[原始三局记录](evidence/mixed-games.json)
+建议先玩默认桌 `0c6c6029`。读完发言选一席，锁票后才能看到原桌票型和小满引用的两句原话。下一步进入三人 PK，能回看常规发言。你的选择单独记分，后续轮次沿原桌推进。每桌进度在本次打开期间保留。[默认三局与引用](evidence/stock-dec15.json) · [历史三局](evidence/mixed-games.json)
 
 ## 接入笔记
 

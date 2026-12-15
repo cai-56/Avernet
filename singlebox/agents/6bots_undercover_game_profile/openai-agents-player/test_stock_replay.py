@@ -18,6 +18,32 @@ class StockReplayTest(unittest.TestCase):
         cls.sample = json.loads(path.read_text(encoding="utf-8"))
         cls.parse_vote = staticmethod(runpy.run_path(str(REFEREE))["parse_vote"])
 
+    def test_disconnect_receipts_require_new_attempt_and_one_matching_manager_delivery(self):
+        from evidence.verify_recovery import SOURCE, verify
+        rows = [json.loads(line) for line in SOURCE.read_text(encoding="utf-8").splitlines()]
+        verify(rows)
+        real, vote, timeout, held = rows[0], rows[1], rows[11], rows[-1]
+        first = real["events"][1]["delivery"]
+        before = next(e for e in held["events"] if e["event"] == "read_before_new")
+        for obj, field, value in (
+            (real, "events", real["events"] + real["events"][-1:]),
+            (real["events"][6], "delivery", first), (real["events"][7], "ms", 0),
+            (real["events"][-1], "matched", False), (real, "reread_graph", "running"),
+            (real, "events", [dict(event, ms=0) for event in real["events"]]),
+            (real, "events", real["events"][:-2] + [dict(real["events"][-2], ms=80000),
+                                                  dict(real["events"][-1], ms=81000)]),
+            (vote, "target", True), (vote, "target", 1), (vote, "attempt", 0),
+            (timeout, "artifact", "我投2号"),
+            (held, "session", vote["session"]), (held["events"][-1], "ballots", ["我投1号", "我投2号"]),
+            (before, "empty", False), (held["events"][3], "ballot", "我投2号"),
+        ):
+            old, obj[field] = obj[field], value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                verify(rows)
+            obj[field] = old
+        with self.assertRaises(ValueError):
+            verify(rows[:11] + rows[12:])
+
     def test_new_stock_tables_keep_blocked_starts_and_the_automation_label(self):
         data = json.loads((Path(__file__).parent / "evidence/spark-dec14.json").read_text(encoding="utf-8"))
         failed, completed, counts, elapsed = verify_spark(data, self.parse_vote)
@@ -101,6 +127,8 @@ class StockReplayTest(unittest.TestCase):
         self.assertEqual((counts["finished"], counts["nodes"], counts["handoffs"]), (2, 43, 34))
         one, two = series["tables"]
         for obj, key, value in ((series, "deployments", 2), (two, "session", one["session"]),
+                                (one["flows"][1], "violations", [one["seat"]]),
+                                (one["flows"][0], "violations", [one["seat"]]),
                                 (two, "start_ms", one["start_ms"]), (two, "sdk_strict", False),
                                 (two["flows"][0], "run", one["flows"][0]["run"]),
                                 (two["flows"][1]["sdk"], "ballot", one["flows"][1]["sdk"]["ballot"])):
@@ -108,6 +136,28 @@ class StockReplayTest(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 verify_continuous(series, history)
             obj[key] = original
+
+    def test_public_pk_rebuilds_digests_and_citations_from_prior_turns_only(self):
+        from evidence.verify_archive import verify_triple
+        folder = Path(__file__).parent / "evidence"
+        series, history, pair = [json.loads((folder / name).read_text(encoding="utf-8"))
+                                 for name in ("stock-dec15.json", "stock-archive.json", "continuous-games.json")]
+        totals = verify_triple(series, history, pair)
+        self.assertEqual((totals["public_turns"], totals["pk_speeches"], totals["pk_cited_votes"]), (67, 1, 1))
+        last = series["tables"][-1]
+        speech, pk = last["flows"][2:4]
+        for obj, key, value in (
+            (series, "tables", series["tables"][1:]), (series, "version", pair["version"]),
+            (speech["public"], "4", speech["public"]["4"][::-1]),
+            (speech, "run", pair["tables"][0]["flows"][0]["run"]),
+            (pk["public"], "5", "我投1号"), (pk, "eliminated", 4), (pk, "sha256", ["0" * 64] * 2),
+            (pk["sdk"], "refs", ["E4", "E11"]), (pk["sdk"], "refs", ["E5", "E8"]),
+            (pk["sdk"], "basis", "comparison"), (pk["sdk"], "elapsed_ms", 0),
+        ):
+            previous, obj[key] = obj[key], value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                verify_triple(series, history, pair)
+            obj[key] = previous
 
     def test_completed_archives_cannot_be_excluded_by_changing_their_status(self):
         from evidence.verify_archive import verify
@@ -151,6 +201,14 @@ class StockReplayTest(unittest.TestCase):
         self.assertEqual(vote["counts"], {"3": 2, "5": 2})
         self.assertEqual(pk_vote["counts"], vote["counts"])
         self.assertEqual(pk_vote["sdk"]["ballot"], "我投3号")
+        for retain_citation in (False, True):
+            altered = copy.deepcopy(data)
+            sdk = altered["series"][1]["tables"][3]["flows"][7]["sdk"]
+            sdk["events"][-2] = "fallback_pk_draw"
+            if not retain_citation:
+                del sdk["cited_seat"]
+            with self.subTest(retain_citation=retain_citation), self.assertRaises(ValueError):
+                verify(altered)
         for obj, field, value in ((speech, "dropped_outer_bold", [5]), (speech["lengths"], "6", [19, 16]),
                                   (vote, "tie", False), (pk_speech, "completed", 5), (pk_vote, "eliminated", 3),
                                   (pk_vote, "original", {**pk_vote["original"], "6": 5}),
