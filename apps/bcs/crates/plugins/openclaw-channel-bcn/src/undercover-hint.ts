@@ -4,19 +4,22 @@ import type { ChatSendParams } from './types.js';
 // participant, a card or an upstream artifact. The manager still runs the commands.
 export function undercoverManagerHint(params: ChatSendParams, id: string, bot: string | null, text: string) {
   const ctx = params.session_context;
+  const session = params.bcs_session_id;
   if (ctx?.recipient_role !== 'manager' ||
-      !bot || ctx.recipient !== bot || ctx.session_id !== params.bcs_session_id ||
+      !bot || ctx.recipient !== bot || !session ||
       typeof ctx.message !== 'string' || !text.endsWith(ctx.message)) return;
   if (ctx.from_bot_id === 'bcs-system-message') {
-    // The rendered roster can show a name where the referee needs the connected ID.
+    // V3 group deliveries carry the group ID in the nested context. The outer
+    // session and key identify this game. State machine tasks below use the full ID.
+    if (ctx.session_id !== params.bcs_group_id || params.session_key !== session) return;
     const opening = '<GroupContext>\n当前你在 bcn 群聊中，群聊相关信息如下\n\n## 群聊信息\n' +
-      '* 群组ID: ' + params.bcs_group_id + '\n* 会话ID: ' + ctx.session_id + '\n* 群聊名称: 谁是卧底\n';
+      '* 群组ID: ' + params.bcs_group_id + '\n* 会话ID: ' + session + '\n* 群聊名称: 谁是卧底\n';
     if (!ctx.message.startsWith(opening) || !ctx.message.endsWith('</GroupContext>') ||
-        ![ params.bcs_group_id, ctx.session_id, bot ].every(value => typeof value === 'string' && /^[\p{L}\p{N}_.:-]+$/u.test(value))) return;
-    return 'GroupContext.session_id: ' + JSON.stringify(ctx.session_id) + '\nGroupContext.recipient: ' +
+        ![ params.bcs_group_id, session, bot ].every(value => typeof value === 'string' && /^[\p{L}\p{N}_.:-]+$/u.test(value))) return;
+    return 'GroupContext.session_id: ' + JSON.stringify(session) + '\nGroupContext.recipient: ' +
       JSON.stringify(bot) + '\n以上 recipient 是本次投递已核对的主持人 Bot ID。请按技能使用这个 ID，from 是发送方。';
   }
-  if (ctx.from_bot_id !== 'bcs_state_machine') return;
+  if (ctx.from_bot_id !== 'bcs_state_machine' || ctx.session_id !== session) return;
   const node = /^smnode-sm-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}-(collect|tally)-\d+$/.exec(id)?.[1];
   if (!node || !ctx.message.startsWith('[State Machine Task]\nnode_id: ' + node + '\n')) return;
   // Leave the following newline in place so adjacent duplicate headers are seen.
