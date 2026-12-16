@@ -31,5 +31,16 @@
     "sha256": "6d19f13b296af25f6a2078b04e9eafec779855f97183866e59d628dce2feaca7",
     "format_hints": true,
     "opening": true
+  },
+  {
+    "version": "6bab7e720305adeed2b0d491b6031dd5972b2b09",
+    "sessions": [
+      "c2db1670",
+      "d4a1448b",
+      "d9561249"
+    ],
+    "sha256": "3b7fc613e0b2894ef754e8ed7075cb8bb12389b6bba2eb47a33807c78911b3e3",
+    "format_hints": true,
+    "opening": true
   }
 ]

@@ -1,0 +1,259 @@
+{
+  "base": "86252c1e98d812f18166f930d9f7c2ceafd06f46",
+  "stock_bcn_tree": "2b197862f9f5f37dc2f5967a5e1f1ccbb4bae852",
+  "bcn_tree": "402b2011e5c9df7cf5c14dc552444818fa939349",
+  "first_use": [
+    {
+      "revision": "9402c59c10aea1a8838387d083203483045b00dc",
+      "receipt": "first-use-9402c59c.json",
+      "openclaw": "installed launcher",
+      "stock_table_boot_seconds": 17.8,
+      "command_seconds": 149.092,
+      "empty_join_home": true,
+      "new_venv": true,
+      "downloaded": 39,
+      "cache_hits": 0,
+      "pip_check": true,
+      "same_identity": true,
+      "same_model_settings": true,
+      "other_processes_unchanged": 5
+    },
+    {
+      "revision": "72d2e44c4e4b395206fbee22aed21c74737d7ccf",
+      "receipt": "first-use-72d2e44c.json",
+      "openclaw": "direct",
+      "stock_table_boot_seconds": 17.1,
+      "command_seconds": 157.489,
+      "empty_join_home": true,
+      "new_venv": true,
+      "downloaded": 39,
+      "cache_hits": 0,
+      "pip_check": true,
+      "same_identity": true,
+      "same_model_settings": true,
+      "other_processes_unchanged": 5
+    },
+    {
+      "revision": "6bab7e720305adeed2b0d491b6031dd5972b2b09",
+      "receipt": "first-use-6bab7e72.json",
+      "openclaw": "direct",
+      "stock_table_boot_seconds": 24.7,
+      "command_seconds": 248.516,
+      "empty_join_home": true,
+      "new_venv": true,
+      "downloaded": 39,
+      "cache_hits": 0,
+      "pip_check": true,
+      "same_identity": true,
+      "same_model_settings": true,
+      "other_processes_unchanged": 5
+    }
+  ],
+  "control": {
+    "version": "72d2e44c4e4b395206fbee22aed21c74737d7ccf",
+    "stock_bcn": true,
+    "tables": [
+      {
+        "attempt": 1,
+        "session": "9b590260",
+        "start_ms": [
+          1797401379524
+        ],
+        "starts": 1,
+        "seconds": 485.8,
+        "recovery": 0,
+        "bcs": "running",
+        "referee": "AWAIT_VOTE_START",
+        "finished": false,
+        "stop": "referee_waiting_to_dispatch_next_stage",
+        "seat": 6,
+        "completed_nodes": 7,
+        "sdk": {
+          "speeches": 1,
+          "speech_violations": 0,
+          "valid_votes": 0,
+          "abstentions": 0,
+          "invalid_votes": 0
+        },
+        "handoffs": {
+          "compared": 6,
+          "identical": 6,
+          "traced": 6
+        },
+        "sdk_strict": null,
+        "reread": null,
+        "result_sha256": null
+      },
+      {
+        "attempt": 2,
+        "session": "f42026ba",
+        "start_ms": [
+          1797401925520
+        ],
+        "starts": 1,
+        "seconds": 419.8,
+        "recovery": 0,
+        "bcs": "completed",
+        "referee": "FINISHED",
+        "finished": true,
+        "stop": null,
+        "seat": 4,
+        "completed_nodes": 28,
+        "sdk": {
+          "speeches": 2,
+          "speech_violations": 2,
+          "valid_votes": 1,
+          "abstentions": 1,
+          "invalid_votes": 0
+        },
+        "handoffs": {
+          "compared": 22,
+          "identical": 11,
+          "traced": 22
+        },
+        "sdk_strict": false,
+        "reread": true,
+        "result_sha256": "a6f7904f112575e722783de47e994b3b80bd172105979847820cadb8ce4d4dfc"
+      },
+      {
+        "attempt": 3,
+        "session": "10a505a8",
+        "start_ms": [
+          1797402430331
+        ],
+        "starts": 1,
+        "seconds": 227.2,
+        "recovery": 0,
+        "bcs": "completed",
+        "referee": "FINISHED",
+        "finished": true,
+        "stop": null,
+        "seat": 5,
+        "completed_nodes": 15,
+        "sdk": {
+          "speeches": 1,
+          "speech_violations": 0,
+          "valid_votes": 1,
+          "abstentions": 0,
+          "invalid_votes": 0
+        },
+        "handoffs": {
+          "compared": 12,
+          "identical": 12,
+          "traced": 12
+        },
+        "sdk_strict": true,
+        "reread": true,
+        "result_sha256": "62eb27a78078ab9d6ce894cbefe048fe6ca1049f6c6efb7b985eb8bdcce15f92"
+      }
+    ]
+  },
+  "play": {
+    "version": "6bab7e720305adeed2b0d491b6031dd5972b2b09",
+    "model": "Spark-X2.6",
+    "human": "automated",
+    "games_per_deployment": 3,
+    "recovery_messages": 0,
+    "deployments": [
+      {
+        "play_commands": 1,
+        "restored": true,
+        "tables": [
+          {
+            "attempt": 1,
+            "session": "c2db1670",
+            "start_ms": [
+              1797403095690
+            ],
+            "starts": 1,
+            "seconds": 352.0,
+            "recovery": 0,
+            "bcs": "completed",
+            "referee": "FINISHED",
+            "finished": true,
+            "stop": null,
+            "seat": 2,
+            "completed_nodes": 15,
+            "sdk": {
+              "speeches": 1,
+              "speech_violations": 0,
+              "valid_votes": 1,
+              "abstentions": 0,
+              "invalid_votes": 0
+            },
+            "handoffs": {
+              "compared": 12,
+              "identical": 12,
+              "traced": 12
+            },
+            "sdk_strict": true,
+            "reread": true,
+            "result_sha256": "f165bdea22bc5dd2a8442107848ce04dca24e4ee1b55803aaec04d722cc7a394"
+          },
+          {
+            "attempt": 2,
+            "session": "d4a1448b",
+            "start_ms": [
+              1797403604913
+            ],
+            "starts": 1,
+            "seconds": 1205.4,
+            "recovery": 0,
+            "bcs": "completed",
+            "referee": "FINISHED",
+            "finished": true,
+            "stop": null,
+            "seat": 4,
+            "completed_nodes": 66,
+            "sdk": {
+              "speeches": 2,
+              "speech_violations": 0,
+              "valid_votes": 1,
+              "abstentions": 1,
+              "invalid_votes": 0
+            },
+            "handoffs": {
+              "compared": 48,
+              "identical": 48,
+              "traced": 48
+            },
+            "sdk_strict": true,
+            "reread": true,
+            "result_sha256": "d2b89ba0e0b5fb8635a16548654d93d5ff305a7d4c85b562896d48c38a2f9aa6"
+          },
+          {
+            "attempt": 3,
+            "session": "d9561249",
+            "start_ms": [
+              1797404877918
+            ],
+            "starts": 1,
+            "seconds": 1155.7,
+            "recovery": 0,
+            "bcs": "completed",
+            "referee": "FINISHED",
+            "finished": true,
+            "stop": null,
+            "seat": 1,
+            "completed_nodes": 57,
+            "sdk": {
+              "speeches": 1,
+              "speech_violations": 0,
+              "valid_votes": 1,
+              "abstentions": 0,
+              "invalid_votes": 0
+            },
+            "handoffs": {
+              "compared": 42,
+              "identical": 42,
+              "traced": 42
+            },
+            "sdk_strict": true,
+            "reread": true,
+            "result_sha256": "93689535e93284126c0f06846fd5003f9cd7eea6b7df9ef95db9e6ab6c41faa5"
+          }
+        ]
+      }
+    ]
+  }
+}
