@@ -217,10 +217,9 @@ def practice(session, runtime, cli, *, table_model=False, group=None, trial=None
     with practice_lock(mixed):
         if trial:
             group = trial.check_table(HERE.parent / "bots.json", port_open, cli, manager_env, group)
-        if group is not None:
-            session = open_practice_session(cli, group, manager_env)
-        if trial:
             trial.phase = "install"
+        elif group is not None:
+            session = open_practice_session(cli, group, manager_env)
         prepare(mixed, xiaoman_only=True)
         seat = mixed / "xiaoman-only"
         port = json.loads((seat / "bots.json").read_text(encoding="utf-8"))["port_start"]
@@ -233,6 +232,11 @@ def practice(session, runtime, cli, *, table_model=False, group=None, trial=None
         if trial:
             trial.phase = "preflight"
         subprocess.run([*worker, "--check-model"], check=True, stdout=sys.stderr, env=worker_env)
+        if trial:
+            # The guided path already verified membership. A failed download or model
+            # check must not create an empty BCS session on the user's table.
+            trial.phase = "create_session"
+            session = open_practice_session(cli, group, manager_env)
 
         def switch(action):
             # A new terminal may have no Singlebox model selection. Restart from

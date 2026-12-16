@@ -344,7 +344,7 @@ def verify(data):
     return stats
 
 
-def _continuous(series, earlier, version, sessions, expected):
+def _continuous(series, earlier, version, sessions, expected, *, hints=True):
     """Reconcile consecutive games without reusing a graph from another batch."""
     require(series["version"] == version
             and series["model"] == "Spark-X2.6" and series["stock_referee"] is True
@@ -358,7 +358,7 @@ def _continuous(series, earlier, version, sessions, expected):
     last = 0
     for i, (table, sid) in enumerate(zip(series["tables"], sessions), 1):
         require(table["session"] == sid and table["attempt"] == i and table["start_ms"] > last
-                and table["format_hints"] == ["speak", "vote"] and table.get("revealed")
+                and table["format_hints"] == (["speak", "vote"] if hints else []) and table.get("revealed")
                 and all("sha256" in f for f in table["flows"]), "Wrong session or missing handoff")
         counts.update(replay(table, seen, parse))
         last = table["flows"][-1]["time"]
@@ -375,7 +375,8 @@ def verify_continuous(series, history):
 
 
 TRIPLE_DIGEST = "308dd5eac716c4521023c704c38ea3c879893b234610b63976f9aaf97eb63a57"
-OPENING_BUILD = "789bef31dd988d8dd463a4765ef4084693e96a18"
+VOTE_BUILDS = json.loads((HERE / "vote-builds.json").read_text(encoding="utf-8"))
+OPENING_BUILDS = {b["version"] for b in VOTE_BUILDS if b["opening"]}
 
 
 def verify_triple(series, history, pair):
@@ -413,7 +414,7 @@ def verify_citations(series, expected_digest):
         lead, *context = sdk["refs"]
         draft = json.dumps(dict(lead=lead, context=context[0] if context else None))
         clues = engine["public_clues"](prior)
-        if series["version"] == OPENING_BUILD and flow["stage"] == "regular":
+        if series["version"] in OPENING_BUILDS and flow["stage"] == "regular":
             clues = engine["opening_clues"](clues, choices, flow["round"]) or clues
         decision = engine["resolve_ballot"](draft, choices, clues)
         require(decision == (sdk["cited_seat"], sdk["basis"], sdk["refs"]), "Wrong public citation")
@@ -427,22 +428,13 @@ def verify_snapshot(series, expected_digest):
             "Published continuous games changed")
 
 
-VOTE_BUILDS = (
-    ("9ed2703f9a28fb0a15ef6daf3f66d7eaff9907b8", ("d883fbf6", "6fb46957", "df2f0a51"),
-     "a23810b6a8706c55aaed17166272a2b5302761073bb3bc86456deffbe793bfcf"),
-    ("0063a2f3257859fbaa11b7b5319593e01c280bdb", ("7ed2103b", "894ac2ad", "c1516f6a"),
-     "fac84d5368f38cb92b9092e4827081e2dc9fb812c3fc7c4dffa04531a7bdb855"),
-    (OPENING_BUILD, ("012ddd01", "c11bc05d", "09e8ca6b"),
-     "6d19f13b296af25f6a2078b04e9eafec779855f97183866e59d628dce2feaca7"),
-)
-
-
 def verify_vote_games(batches, earlier):
     """Count a civilian hit only when the spy is among this vote's eligible seats."""
     outputs = []
-    for series, (version, sessions, digest) in zip(batches, VOTE_BUILDS, strict=True):
-        counts = _continuous(series, [*earlier, *batches[:len(outputs)]], version, sessions, {})
-        verify_citations(series, digest)
+    for series, build in zip(batches, VOTE_BUILDS, strict=True):
+        counts = _continuous(series, [*earlier, *batches[:len(outputs)]], build["version"],
+                             build["sessions"], {}, hints=build["format_hints"])
+        verify_citations(series, build["sha256"])
         for table in series["tables"]:
             spy = table["result"]["published_undercover"]
             for flow in table["flows"]:

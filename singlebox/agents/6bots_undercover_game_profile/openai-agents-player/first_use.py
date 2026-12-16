@@ -101,7 +101,6 @@ class Trial:
             for i, gid in numbers.items():
                 notice(f"{i}  {gid}")
             group = ask("请输入要练习的空闲群编号，按 Ctrl-C 退出。", numbers)
-        self.phase = "create_session"
         return group
 
     def received(self, result):

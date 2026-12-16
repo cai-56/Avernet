@@ -31,12 +31,12 @@ class SpectatorGameTest(unittest.TestCase):
 
     def test_masked_speech_has_no_number_and_does_not_displace_later_citations(self):
         from evidence.verify_archive import render_spectator
-        latest = copy.deepcopy(self.batches[-1])
-        speech, vote = latest["tables"][-1]["flows"][:2]
+        example = copy.deepcopy(next(b for b in self.batches if b['version'].startswith('789bef31')))
+        speech, vote = example["tables"][-1]["flows"][:2]
         speech["public"]["1"] = "！"
         vote["sdk"]["refs"] = ["E2", "E3"]
         block = '<script type="application/json" id="matches"></script>'
-        embedded = render_spectator(block, [latest]).partition(">")[2].removesuffix("</script>")
+        embedded = render_spectator(block, [example]).partition(">")[2].removesuffix("</script>")
         turn = json.loads(embedded)[0]["rounds"][0]
         self.assertEqual(turn["speeches"][0], [1, "！", None])
         self.assertEqual([s for s, _, ref in turn["speeches"] if ref in turn["refs"]], [3, 4])

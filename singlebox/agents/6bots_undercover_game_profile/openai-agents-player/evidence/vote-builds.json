@@ -1,0 +1,35 @@
+[
+  {
+    "version": "9ed2703f9a28fb0a15ef6daf3f66d7eaff9907b8",
+    "sessions": [
+      "d883fbf6",
+      "6fb46957",
+      "df2f0a51"
+    ],
+    "sha256": "a23810b6a8706c55aaed17166272a2b5302761073bb3bc86456deffbe793bfcf",
+    "format_hints": true,
+    "opening": false
+  },
+  {
+    "version": "0063a2f3257859fbaa11b7b5319593e01c280bdb",
+    "sessions": [
+      "7ed2103b",
+      "894ac2ad",
+      "c1516f6a"
+    ],
+    "sha256": "fac84d5368f38cb92b9092e4827081e2dc9fb812c3fc7c4dffa04531a7bdb855",
+    "format_hints": true,
+    "opening": false
+  },
+  {
+    "version": "789bef31dd988d8dd463a4765ef4084693e96a18",
+    "sessions": [
+      "012ddd01",
+      "c11bc05d",
+      "09e8ca6b"
+    ],
+    "sha256": "6d19f13b296af25f6a2078b04e9eafec779855f97183866e59d628dce2feaca7",
+    "format_hints": true,
+    "opening": true
+  }
+]

@@ -148,7 +148,7 @@ def trial_inputs():
     base = RESULTS.parent
     triple = json.loads((base / "stock-dec15.json").read_text(encoding="utf-8"))
     batches = json.loads((base / "stock-votes.json").read_text(encoding="utf-8"))
-    digests = [TRIPLE_DIGEST, *(digest for _, _, digest in VOTE_BUILDS)]
+    digests = [TRIPLE_DIGEST, *(build["sha256"] for build in VOTE_BUILDS)]
     for series, digest in zip([triple, *batches], digests, strict=True):
         verify_snapshot(series, digest)
         for table, flow, choices, history in public_ballots(series):

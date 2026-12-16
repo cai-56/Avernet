@@ -31,11 +31,12 @@ class BallotReplayTest(unittest.TestCase):
         import hashlib
         from evidence.verify_archive import verify_citations
         path = Path(__file__).parent / "evidence" / "stock-votes.json"
-        latest = json.loads(path.read_text(encoding="utf-8"))[-1]
-        latest["tables"][0]["flows"][1]["sdk"]["refs"][1] = "E1"
-        raw = json.dumps(latest, sort_keys=True, separators=(",", ":")).encode()
+        batches = json.loads(path.read_text(encoding="utf-8"))
+        opening = next(b for b in batches if b["version"].startswith("789bef31"))
+        opening["tables"][0]["flows"][1]["sdk"]["refs"][1] = "E1"
+        raw = json.dumps(opening, sort_keys=True, separators=(",", ":")).encode()
         with self.assertRaisesRegex(ValueError, "vote_evidence_refs"):
-            verify_citations(latest, hashlib.sha256(raw).hexdigest())
+            verify_citations(opening, hashlib.sha256(raw).hexdigest())
 
     def test_earlier_checkout_cannot_borrow_current_rules_or_replace_them_after_a_failure(self):
         from evidence.replay_ballots import previous
@@ -224,12 +225,24 @@ class StockReplayTest(unittest.TestCase):
                 verify_triple(series, history, pair)
             obj[key] = previous
 
+    def test_every_voting_build_has_three_games_and_a_pinned_hint_mode(self):
+        from evidence.verify_archive import VOTE_BUILDS, verify_vote_games
+        path = Path(__file__).parent / "evidence" / "stock-votes.json"
+        batches = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(len(batches), len(VOTE_BUILDS))
+        for build in VOTE_BUILDS:
+            self.assertEqual(len(set(build["sessions"])), 3)
+        wrong = batches[0]["tables"][0]
+        wrong["format_hints"] = []
+        with self.assertRaisesRegex(ValueError, "missing handoff"):
+            verify_vote_games(batches, [])
+
     def test_count_only_eligible_civilian_votes_and_keep_another_players_invalid_vote(self):
         from evidence.verify_archive import verify_vote_games
         path = Path(__file__).parent / "evidence" / "stock-votes.json"
         batches = json.loads(path.read_text(encoding="utf-8"))
-        first, second, latest = verify_vote_games(batches, [])
-        self.assertEqual((latest["eligible"], latest["hits"], latest["cited_hits"]), (3, 1, 1))
+        first, second, opening, *_ = verify_vote_games(batches, [])
+        self.assertEqual((opening["eligible"], opening["hits"], opening["cited_hits"]), (3, 1, 1))
         self.assertEqual((first["eligible"], first["hits"], first["spy_votes"]), (2, 0, 2))
         self.assertEqual((second["eligible"], second["hits"], second["spy_votes"]), (2, 1, 3))
         self.assertEqual((second["public_turns"], second["natural_pk"], second["tied_pk"]), (56, 1, 1))

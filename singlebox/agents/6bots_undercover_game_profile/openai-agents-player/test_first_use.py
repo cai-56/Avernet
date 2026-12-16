@@ -47,11 +47,14 @@ class FirstUseTests(unittest.TestCase):
         self.group = {"group_id": "private-group", "coordinator_bot": "undercover-referee", "participants": participants}
         self.groups = [self.group]
 
-    def invoke(self, responses, *, tty=True, reread=None, restart=True, port=True, restored=True):
+    def invoke(self, responses, *, tty=True, reread=None, restart=True, port=True, restored=True,
+               fail_at=None):
         data = StringIO(responses)
         data.isatty = lambda: tty
 
         def command(args, **kwargs):
+            if fail_at and fail_at in args:
+                raise subprocess.CalledProcessError(1, args)
             if args[0] == self.single:
                 self.actions.append(args[1])
                 if args[1] == "start" and not restart:
@@ -77,6 +80,7 @@ class FirstUseTests(unittest.TestCase):
               patch.object(practice_join, "connected_worker"),
               patch.object(practice_join.subprocess, "run", side_effect=command),
               patch.object(practice_join.subprocess, "check_output", side_effect=check)):
+            self.create_session = create
             first_use.guided(practice_join.practice, self.runtime, "bcs-cli")
             self.assertEqual(create.call_args.args[1], "private-group")
 
@@ -104,6 +108,20 @@ class FirstUseTests(unittest.TestCase):
         self.group["driver_bot"] = self.group.pop("coordinator_bot")
         self.invoke("private-group\n", tty=False)
         self.assertTrue(self.saved()["complete"])
+
+    def test_download_failure_leaves_no_practice_session_or_interrupted_seat(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.invoke("private-group\n", tty=False, fail_at="install")
+        self.create_session.assert_not_called()
+        self.assertEqual(self.actions, [])
+        self.assertEqual(self.saved()["incomplete_at"], "install")
+
+    def test_preflight_failure_leaves_no_practice_session_or_interrupted_seat(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.invoke("private-group\n", tty=False, fail_at="--check-model")
+        self.create_session.assert_not_called()
+        self.assertEqual(self.actions, [])
+        self.assertEqual(self.saved()["incomplete_at"], "preflight")
 
     def test_wrong_group_stops_before_session_creation_or_handoff(self):
         with self.assertRaises(ValueError):
