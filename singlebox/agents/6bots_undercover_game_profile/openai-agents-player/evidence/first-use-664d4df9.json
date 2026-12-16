@@ -1,0 +1,36 @@
+{
+  "format": 2,
+  "operator": "automation",
+  "help": "automated",
+  "complete": true,
+  "elapsed_ms": {
+    "input_ready": 1,
+    "first_receipt": 448675,
+    "restored": 452863,
+    "verified": 453016
+  },
+  "wall_elapsed_ms": {
+    "input_ready": 1,
+    "first_receipt": 435119,
+    "restored": 439308,
+    "verified": 439461
+  },
+  "six_ports_open": true,
+  "receipt": {
+    "run": "sm-685213dc-63a8-4201-8575-1258bd2e8540",
+    "sdk_finals": 2,
+    "speech_chars": 15,
+    "speech_violations": 0,
+    "vote": "我投2号",
+    "timing": {
+      "session_created_at_ms": 1797412568000,
+      "run_created_at_ms": 1797412571366,
+      "run_completed_at_ms": 1797412585420,
+      "elapsed_seconds": 17.42,
+      "within_30_minutes": true
+    }
+  },
+  "six_ports_restored": true,
+  "six_active_restored": true,
+  "within_30_minutes": true
+}

@@ -1,7 +1,7 @@
 {
   "base": "86252c1e98d812f18166f930d9f7c2ceafd06f46",
   "stock_bcn_tree": "2b197862f9f5f37dc2f5967a5e1f1ccbb4bae852",
-  "bcn_tree": "402b2011e5c9df7cf5c14dc552444818fa939349",
+  "bcn_tree": "a72aefe4f23c58f5258ff8ff2894be818b82973f",
   "first_use": [
     {
       "revision": "9402c59c10aea1a8838387d083203483045b00dc",
@@ -39,6 +39,66 @@
       "openclaw": "direct",
       "stock_table_boot_seconds": 24.7,
       "command_seconds": 248.516,
+      "empty_join_home": true,
+      "new_venv": true,
+      "downloaded": 39,
+      "cache_hits": 0,
+      "pip_check": true,
+      "same_identity": true,
+      "same_model_settings": true,
+      "other_processes_unchanged": 5
+    },
+    {
+      "revision": "259380efa9c1fac92737fda3fffa3088d59241dd",
+      "receipt": "first-use-259380ef.json",
+      "openclaw": "direct",
+      "stock_table_boot_seconds": 19.3,
+      "command_seconds": 293.48,
+      "empty_join_home": true,
+      "new_venv": true,
+      "downloaded": 39,
+      "cache_hits": 0,
+      "pip_check": true,
+      "same_identity": true,
+      "same_model_settings": true,
+      "other_processes_unchanged": 5
+    },
+    {
+      "revision": "75e0be64725e7b397a6680498c47b389b8579228",
+      "receipt": "first-use-75e0be64.json",
+      "openclaw": "direct",
+      "stock_table_boot_seconds": 20.3,
+      "command_seconds": 407.743,
+      "empty_join_home": true,
+      "new_venv": true,
+      "downloaded": 39,
+      "cache_hits": 0,
+      "pip_check": true,
+      "same_identity": true,
+      "same_model_settings": true,
+      "other_processes_unchanged": 5
+    },
+    {
+      "revision": "664d4df91cb7ed4ac9851a252106766a894c3bc1",
+      "receipt": "first-use-664d4df9.json",
+      "openclaw": "direct",
+      "stock_table_boot_seconds": 15.6,
+      "command_seconds": 453.059,
+      "empty_join_home": true,
+      "new_venv": true,
+      "downloaded": 39,
+      "cache_hits": 0,
+      "pip_check": true,
+      "same_identity": true,
+      "same_model_settings": true,
+      "other_processes_unchanged": 5
+    },
+    {
+      "revision": "3798f8fdb39f9b8060be78e7b983c1412df697f4",
+      "receipt": "first-use-3798f8fd.json",
+      "openclaw": "direct",
+      "stock_table_boot_seconds": 22.5,
+      "command_seconds": 311.481,
       "empty_join_home": true,
       "new_venv": true,
       "downloaded": 39,
@@ -149,6 +209,135 @@
     ]
   },
   "play": {
+    "version": "3798f8fdb39f9b8060be78e7b983c1412df697f4",
+    "model": "Spark-X2.6",
+    "human": "automated",
+    "games_per_deployment": 3,
+    "recovery_messages": 0,
+    "deployments": [
+      {
+        "play_commands": 1,
+        "restored": true,
+        "tables": [
+          {
+            "attempt": 1,
+            "session": "2346772e",
+            "start_ms": [
+              1797413065051
+            ],
+            "starts": 1,
+            "seconds": 355.8,
+            "recovery": 0,
+            "bcs": "completed",
+            "referee": "FINISHED",
+            "finished": true,
+            "stop": null,
+            "seat": 4,
+            "completed_nodes": 15,
+            "sdk": {
+              "speeches": 1,
+              "speech_violations": 0,
+              "valid_votes": 1,
+              "abstentions": 0,
+              "invalid_votes": 0
+            },
+            "handoffs": {
+              "compared": 12,
+              "identical": 12,
+              "traced": 12
+            },
+            "sdk_strict": true,
+            "reread": true,
+            "result_sha256": "4c48f99464c29b16002d94e4b0021e67784e16b62015268d65583ed5c163e867",
+            "opening_calls": [
+              {
+                "exact_manager": true,
+                "exact_session": true,
+                "copied_sender": false
+              }
+            ]
+          },
+          {
+            "attempt": 2,
+            "session": "942c8d41",
+            "start_ms": [
+              1797413451067
+            ],
+            "starts": 1,
+            "seconds": 474.8,
+            "recovery": 0,
+            "bcs": "completed",
+            "referee": "FINISHED",
+            "finished": true,
+            "stop": null,
+            "seat": 4,
+            "completed_nodes": 28,
+            "sdk": {
+              "speeches": 2,
+              "speech_violations": 0,
+              "valid_votes": 2,
+              "abstentions": 0,
+              "invalid_votes": 0
+            },
+            "handoffs": {
+              "compared": 22,
+              "identical": 22,
+              "traced": 22
+            },
+            "sdk_strict": true,
+            "reread": true,
+            "result_sha256": "ba5430864b2a3222abd5cdb02d5e5906db6f94b75bad602d65c667dca388821b",
+            "opening_calls": [
+              {
+                "exact_manager": true,
+                "exact_session": true,
+                "copied_sender": false
+              }
+            ]
+          },
+          {
+            "attempt": 3,
+            "session": "e2a597bb",
+            "start_ms": [
+              1797413959771
+            ],
+            "starts": 1,
+            "seconds": 272.5,
+            "recovery": 0,
+            "bcs": "completed",
+            "referee": "FINISHED",
+            "finished": true,
+            "stop": null,
+            "seat": 3,
+            "completed_nodes": 15,
+            "sdk": {
+              "speeches": 1,
+              "speech_violations": 0,
+              "valid_votes": 1,
+              "abstentions": 0,
+              "invalid_votes": 0
+            },
+            "handoffs": {
+              "compared": 12,
+              "identical": 12,
+              "traced": 12
+            },
+            "sdk_strict": true,
+            "reread": true,
+            "result_sha256": "dd1e953b8f87f123d42cdf72592874fca1711c38dc4ce941efa95cc1e9a84b42",
+            "opening_calls": [
+              {
+                "exact_manager": true,
+                "exact_session": true,
+                "copied_sender": false
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "previous_play": {
     "version": "6bab7e720305adeed2b0d491b6031dd5972b2b09",
     "model": "Spark-X2.6",
     "human": "automated",
@@ -251,6 +440,252 @@
             "sdk_strict": true,
             "reread": true,
             "result_sha256": "93689535e93284126c0f06846fd5003f9cd7eea6b7df9ef95db9e6ab6c41faa5"
+          }
+        ]
+      }
+    ],
+    "bcn_tree": "402b2011e5c9df7cf5c14dc552444818fa939349"
+  },
+  "preliminary": {
+    "version": "259380efa9c1fac92737fda3fffa3088d59241dd",
+    "bcn_tree": "402b2011e5c9df7cf5c14dc552444818fa939349",
+    "deployments": [
+      {
+        "play_commands": 1,
+        "restored": true,
+        "tables": [
+          {
+            "attempt": 1,
+            "session": "937fd8ea",
+            "start_ms": [
+              1797408568654
+            ],
+            "starts": 1,
+            "seconds": 927.4,
+            "recovery": 0,
+            "bcs": "completed",
+            "referee": "FINISHED",
+            "finished": true,
+            "stop": null,
+            "seat": 2,
+            "completed_nodes": 54,
+            "sdk": {
+              "speeches": 3,
+              "speech_violations": 0,
+              "valid_votes": 4,
+              "abstentions": 0,
+              "invalid_votes": 0
+            },
+            "handoffs": {
+              "compared": 42,
+              "identical": 42,
+              "traced": 42
+            },
+            "sdk_strict": true,
+            "reread": true,
+            "result_sha256": "6734f8a9dfabbaa950b74e06260f242dee9682cc48fb658f1ab45965f16c266d",
+            "undercover": 6,
+            "sdk_ballots": [
+              {
+                "round": 1,
+                "stage": "regular",
+                "target": 3
+              },
+              {
+                "round": 1,
+                "stage": "pk",
+                "target": 3
+              },
+              {
+                "round": 2,
+                "stage": "regular",
+                "target": 3
+              },
+              {
+                "round": 3,
+                "stage": "regular",
+                "target": 5
+              }
+            ]
+          },
+          {
+            "attempt": 2,
+            "session": "9442385f",
+            "start_ms": [
+              1797409565154
+            ],
+            "starts": 1,
+            "seconds": 326.9,
+            "recovery": 0,
+            "bcs": "completed",
+            "referee": "FINISHED",
+            "finished": true,
+            "stop": null,
+            "seat": 1,
+            "completed_nodes": 15,
+            "sdk": {
+              "speeches": 1,
+              "speech_violations": 0,
+              "valid_votes": 1,
+              "abstentions": 0,
+              "invalid_votes": 0
+            },
+            "handoffs": {
+              "compared": 12,
+              "identical": 12,
+              "traced": 12
+            },
+            "sdk_strict": true,
+            "reread": true,
+            "result_sha256": "81b8d5e5ecf02dd98a9a2957df6a97867cacdfc80275f4d7113e259a3bc395af",
+            "undercover": 5,
+            "sdk_ballots": [
+              {
+                "round": 1,
+                "stage": "regular",
+                "target": 5
+              }
+            ]
+          },
+          {
+            "attempt": 3,
+            "session": "6eb1cc00",
+            "starts": 0,
+            "start_ms": [],
+            "bcs": "running",
+            "referee": null,
+            "finished": false,
+            "stop": "no_invitation_observed",
+            "opening_timeout_seconds": 230,
+            "completed_nodes": 0,
+            "sdk": null,
+            "graphs": 0,
+            "recovery": 0
+          }
+        ]
+      },
+      {
+        "play_commands": 1,
+        "restored": true,
+        "tables": [
+          {
+            "attempt": 1,
+            "session": "a01f280e",
+            "start_ms": [
+              1797410263087
+            ],
+            "starts": 1,
+            "seconds": 336.8,
+            "recovery": 0,
+            "bcs": "completed",
+            "referee": "FINISHED",
+            "finished": true,
+            "stop": null,
+            "seat": 2,
+            "completed_nodes": 15,
+            "sdk": {
+              "speeches": 1,
+              "speech_violations": 0,
+              "valid_votes": 1,
+              "abstentions": 0,
+              "invalid_votes": 0
+            },
+            "handoffs": {
+              "compared": 12,
+              "identical": 12,
+              "traced": 12
+            },
+            "sdk_strict": true,
+            "reread": true,
+            "result_sha256": "0f36af1fa8995b350b05dc7bfd5069e6a182af3c564e2206ca5bf3dada048da1",
+            "undercover": 6,
+            "sdk_ballots": [
+              {
+                "round": 1,
+                "stage": "regular",
+                "target": 6
+              }
+            ],
+            "opening": {
+              "only_initial_request": true,
+              "recipient_label": false,
+              "exact_manager": true,
+              "exact_session": true,
+              "copied_sender": false
+            }
+          },
+          {
+            "attempt": 2,
+            "session": "68f702a5",
+            "start_ms": [
+              1797410664974
+            ],
+            "starts": 1,
+            "seconds": 524.7,
+            "recovery": 0,
+            "bcs": "completed",
+            "referee": "FINISHED",
+            "finished": true,
+            "stop": null,
+            "seat": 5,
+            "completed_nodes": 28,
+            "sdk": {
+              "speeches": 2,
+              "speech_violations": 0,
+              "valid_votes": 2,
+              "abstentions": 0,
+              "invalid_votes": 0
+            },
+            "handoffs": {
+              "compared": 22,
+              "identical": 22,
+              "traced": 22
+            },
+            "sdk_strict": true,
+            "reread": true,
+            "result_sha256": "481caf12b8b7923f54e2d35d99283e5ce40e85a613f9677a57e6ec086b53db86",
+            "undercover": 2,
+            "sdk_ballots": [
+              {
+                "round": 1,
+                "stage": "regular",
+                "target": 2
+              },
+              {
+                "round": 2,
+                "stage": "regular",
+                "target": 2
+              }
+            ],
+            "opening": {
+              "only_initial_request": true,
+              "recipient_label": false,
+              "exact_manager": true,
+              "exact_session": true,
+              "copied_sender": false
+            }
+          },
+          {
+            "attempt": 3,
+            "session": "d972f78b",
+            "starts": 0,
+            "start_ms": [],
+            "bcs": "running",
+            "referee": null,
+            "finished": false,
+            "stop": "no_invitation_observed",
+            "opening_timeout_seconds": 230,
+            "completed_nodes": 0,
+            "sdk": null,
+            "graphs": 0,
+            "recovery": 0,
+            "opening": {
+              "only_initial_request": true,
+              "recipient_label": false,
+              "exact_manager": false,
+              "exact_session": true,
+              "copied_sender": true
+            }
           }
         ]
       }
