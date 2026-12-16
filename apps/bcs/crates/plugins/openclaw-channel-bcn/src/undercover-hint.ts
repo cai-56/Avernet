@@ -1,12 +1,22 @@
 import type { ChatSendParams } from './types.js';
 
-// Static format reminders only. Never repeat an upstream artifact, actor ID or
-// card in the header. The manager still submits the original command itself.
-export function undercoverArchiveHint(params: ChatSendParams, id: string, bot: string | null, text: string) {
+// Only delivery metadata and static reminders go in the prefix. Never quote a
+// participant, a card or an upstream artifact. The manager still runs the commands.
+export function undercoverManagerHint(params: ChatSendParams, id: string, bot: string | null, text: string) {
   const ctx = params.session_context;
-  if (ctx?.from_bot_id !== 'bcs_state_machine' || ctx.recipient_role !== 'manager' ||
+  if (ctx?.recipient_role !== 'manager' ||
       !bot || ctx.recipient !== bot || ctx.session_id !== params.bcs_session_id ||
       typeof ctx.message !== 'string' || !text.endsWith(ctx.message)) return;
+  if (ctx.from_bot_id === 'bcs-system-message') {
+    // The rendered roster can show a name where the referee needs the connected ID.
+    const opening = '<GroupContext>\n当前你在 bcn 群聊中，群聊相关信息如下\n\n## 群聊信息\n' +
+      '* 群组ID: ' + params.bcs_group_id + '\n* 会话ID: ' + ctx.session_id + '\n* 群聊名称: 谁是卧底\n';
+    if (!ctx.message.startsWith(opening) || !ctx.message.endsWith('</GroupContext>') ||
+        ![ params.bcs_group_id, ctx.session_id, bot ].every(value => typeof value === 'string' && /^[\p{L}\p{N}_.:-]+$/u.test(value))) return;
+    return 'GroupContext.session_id: ' + JSON.stringify(ctx.session_id) + '\nGroupContext.recipient: ' +
+      JSON.stringify(bot) + '\n以上 recipient 是本次投递已核对的主持人 Bot ID。请按技能使用这个 ID，from 是发送方。';
+  }
+  if (ctx.from_bot_id !== 'bcs_state_machine') return;
   const node = /^smnode-sm-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}-(collect|tally)-\d+$/.exec(id)?.[1];
   if (!node || !ctx.message.startsWith('[State Machine Task]\nnode_id: ' + node + '\n')) return;
   // Leave the following newline in place so adjacent duplicate headers are seen.
