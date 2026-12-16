@@ -284,7 +284,7 @@ def practice(session, runtime, cli, *, table_model=False, group=None, trial=None
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--group", help="Create a practice session in this group with a silent referee opening")
+    mode.add_argument("--group", help="Create a practice session in this group. The referee may also receive a turn.")
     mode.add_argument("--session", help="Full ID of a new practice session in your game group")
     mode.add_argument("--play", action="store_true", help="Keep Xiaoman at the table for real games until Ctrl-C")
     mode.add_argument("--first-use", action="store_true", help="Time a guided exercise and recheck it after restoration")
