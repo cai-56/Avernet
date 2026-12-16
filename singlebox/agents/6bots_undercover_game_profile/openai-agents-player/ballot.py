@@ -5,6 +5,9 @@ import json
 import re
 
 
+DECISIONS = frozenset({"vote_evidence", "forced_pk_vote", "fallback_pk_draw", "fallback_regular_draw", "fallback_abstain"})
+
+
 @dataclass(frozen=True)
 class Clue:
     seat: int
@@ -41,6 +44,14 @@ def public_clues(history: object) -> dict[str, Clue]:
                 key = f"E{len(clues) + 1}"
                 clues[key] = Clue(int(seat), turn, statement)
     return clues
+
+
+def regular_draw_pool(clues: dict[str, Clue], choices: tuple[int, ...]) -> list[int]:
+    """Treat unresolved seats as tied. Prefer candidates with a published description."""
+    if not clues:
+        return []
+    described = {c.seat for c in clues.values()}
+    return sorted(described.intersection(choices) or set(choices))
 
 
 def sparse_turn(clues: dict[str, Clue]) -> bool:

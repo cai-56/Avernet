@@ -300,7 +300,8 @@ class WebSocketTest(unittest.IsolatedAsyncioTestCase):
         await self.start_player(decide)
         socket = await self.connect_player()
         pk = VOTE.replace("第 1 轮投票", "第 1 轮 PK 投票")
-        for run_id, text, state in (("normal", VOTE, "final"), ("pk", pk, "error")):
+        heard = VOTE.replace('{"round": 1}', '{"round": 1,"history":[{"speeches":{"2":"要装两节。"}}]}')
+        for run_id, text, state in (("normal", VOTE, "final"), ("heard", heard, "final"), ("pk", pk, "error")):
             with self.subTest(run_id=run_id):
                 cancelled.clear()
                 release.clear()
@@ -310,7 +311,7 @@ class WebSocketTest(unittest.IsolatedAsyncioTestCase):
                     packet = (await self.read_frame(socket))["payload"]
                     self.assertEqual((packet["runId"], packet["sessionId"], packet["state"]), (run_id, SESSION, state))
                     if state == "final":
-                        self.assertEqual(packet["content"], "我弃权")
+                        self.assertEqual(packet["content"], "我投2号" if run_id == "heard" else "我弃权")
                     else:
                         self.assertEqual(packet["errorCode"], "TIMEOUT")
                     await asyncio.wait_for(cancelled.wait(), 2)

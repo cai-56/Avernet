@@ -1,4 +1,6 @@
+from dataclasses import replace
 import json
+import time
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -217,15 +219,40 @@ class ChatBallotTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await player(parse_task(VOTE), SESSION, lambda *_a, **_kw: None), "我弃权")
                 model.assert_not_called()
 
-    async def test_incomplete_model_votes_follow_the_same_retry_and_abstention_rules(self):
+    async def test_regular_last_retry_accepts_only_the_latest_eligible_reference_with_time_left(self):
+        history = [HISTORY[0], {"round": 2, "speeches": {"1": "带两节备件。", "4": "自己说的。"}}]
+        text = VOTE.replace('{"round": 1}', json.dumps({"round": 2, "history": history}))
+        async with AsyncOpenAI(api_key="fixture", base_url="http://127.0.0.1:1/v1") as client:
+            player = AgentsPlayer(client, "fixture")
+            for last, budget in (("E3", 30), ("E4", 30), ("E1", 30), ("E3", 0.5)):
+                with self.subTest(last=last, budget=budget):
+                    events = []
+                    outputs = [SimpleNamespace(final_output_as=lambda _, x=x: x) for x in ("{}", "{}", last)]
+                    with patch.object(Runner, "run", side_effect=outputs) as model:
+                        result = await player(replace(parse_task(text), deadline=time.monotonic() + budget),
+                                              SESSION, lambda e, **kw: events.append((e, kw)))
+                    self.assertEqual(model.await_count, 3 if budget > 1 else 2)
+                    if budget > 1:
+                        self.assertEqual(set(json.loads(model.await_args.kwargs["input"].splitlines()[-1])), {"E2", "E3"})
+                    if last == "E3" and budget > 1:
+                        self.assertEqual(result, "我投1号")
+                        self.assertEqual(events[-1], ("vote_evidence", {"seat": 1, "basis": "card", "refs": ["E3"]}))
+                    else:
+                        self.assertEqual(events[-1][0], "fallback_regular_draw")
+                        self.assertNotIn("refs", events[-1][1])
+                        self.assertIn(result, ("我投1号", "我投2号"))
+
+    async def test_incomplete_model_votes_do_not_abstain_when_there_are_descriptions(self):
         task = parse_task(VOTE.replace('{"round": 1}', json.dumps({"history": HISTORY}, ensure_ascii=False)))
         events = []
         async with AsyncOpenAI(api_key="fixture", base_url="http://127.0.0.1:1/v1") as client:
             player = AgentsPlayer(client, "fixture")
             with patch.object(Runner, "run", side_effect=ModelBehaviorError("Incomplete model output")) as model:
-                self.assertEqual(await player(task, SESSION, lambda e, **kw: events.append((e, kw))), "我弃权")
+                result = await player(task, SESSION, lambda e, **kw: events.append((e, kw)))
                 self.assertEqual(model.await_count, 2)
-        self.assertEqual(events[-1], ("fallback_abstain", {"reason": "vote_model_output", "attempt": 2}))
+        self.assertIn(result, ("我投1号", "我投2号"))
+        self.assertEqual(events[-1], ("fallback_regular_draw",
+                         {"reason": "vote_model_output", "attempt": 2, "seat": int(result[2])}))
 
     async def test_pk_through_chat_completions_returns_only_the_ballot(self):
         set_tracing_disabled(True)

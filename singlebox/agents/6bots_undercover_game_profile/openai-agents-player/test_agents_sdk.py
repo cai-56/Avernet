@@ -444,7 +444,7 @@ class AgentsSDKTest(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(discarded, delivered)
         self.assertIn("上一稿未通过规则检查", json.dumps(requests[1]["input"], ensure_ascii=False))
 
-    async def test_failed_regular_vote_explicitly_abstains_but_pk_stays_strict(self):
+    async def test_ordinary_draw_is_stable_and_distinct_from_a_pk_with_missing_clues(self):
         history = {"history": [{"round": 1, "speeches": [{"seat": 2, "text": "我会在门口找到它。"},
                                                         {"seat": 4, "text": "出门时常会用。"},
                                                         {"seat": 1, "text": "搬家时收拾过。"}]}]}
@@ -460,14 +460,18 @@ class AgentsSDKTest(unittest.IsolatedAsyncioTestCase):
         async with AsyncOpenAI(api_key="fixture", base_url="http://127.0.0.1:1/v1") as client:
             player = AgentsPlayer(client, "fixture")
             with patch.object(Runner, "run", return_value=invalid) as model:
-                self.assertEqual(await player(ordinary, SESSION, record), "我弃权")
+                ballot = await player(ordinary, SESSION, record)
+                self.assertIn(ballot, ("我投1号", "我投2号"))
                 self.assertEqual(model.await_count, 2)
-                self.assertEqual(audits[-1], ("fallback_abstain", {"reason": "vote_target", "attempt": 2}))
+                self.assertEqual(audits[-1], ("fallback_regular_draw",
+                                 {"reason": "vote_target", "attempt": 2, "seat": int(ballot[2])}))
                 with self.assertRaises(InvalidOutput):
                     await player(pk, SESSION, record)
             with patch.object(Runner, "run", side_effect=network_error):
-                self.assertEqual(await player(ordinary, SESSION, record), "我弃权")
-                self.assertEqual(audits[-1], ("fallback_abstain", {"reason": "APIConnectionError", "attempt": 1}))
+                swapped = parse_task(ordinary.text.replace("1号、2号；", "2号、1号；"))
+                self.assertEqual(await player(swapped, SESSION, record), ballot)
+                self.assertEqual(audits[-1], ("fallback_regular_draw",
+                                 {"reason": "APIConnectionError", "attempt": 1, "seat": int(ballot[2])}))
                 with self.assertRaises(APIConnectionError):
                     await player(pk, SESSION, record)
 

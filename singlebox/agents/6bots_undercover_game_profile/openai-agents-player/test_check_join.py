@@ -40,6 +40,7 @@ class HandoffReceiptTest(unittest.TestCase):
                     check(events)
             nodes[1]["attempt"] = 0
             for wrong in (dict(events[-2], seat=1, refs=["E1"]), dict(events[-2], refs=["E1"]),
+                          dict(events[-1], event="fallback_regular_draw", seat=2),
                           dict(events[-1], event="fallback_abstain"), dict(events[-2], seat=True)):
                 with self.assertRaises(ValueError):
                     check(events[:-2] + [wrong, events[-1]])

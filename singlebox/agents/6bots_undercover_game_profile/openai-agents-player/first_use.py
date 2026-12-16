@@ -1,10 +1,12 @@
 """Guided, local timing for an existing six-seat Singlebox table."""
+from http.client import HTTPConnection, HTTPException, HTTPSConnection
 import json
 from pathlib import Path
 import re
 import subprocess
 import sys
 import time
+from urllib.parse import quote, urlsplit
 from uuid import uuid4
 
 
@@ -47,12 +49,39 @@ def safe_receipt(data):
                 vote=data["vote"], timing={k: timing[k] for k in (*stamps, "elapsed_seconds", "within_30_minutes")})
 
 
+def roster_active(profile, identities):
+    """Read the original six identities from the manager's own BCS, without following redirects."""
+    session = json.loads(profile.read_text(encoding="utf-8"))
+    url = urlsplit(session["bcs_url"])
+    if (not url.hostname or url.username is not None or url.password is not None or
+            not (url.scheme == "wss" or url.scheme == "ws" and url.hostname in ("127.0.0.1", "localhost", "::1"))):
+        raise ValueError("请使用本机或加密的 BCS 地址复查在线状态。")
+    client = HTTPSConnection if url.scheme == "wss" else HTTPConnection
+    base = url.path.rstrip("/").removesuffix("/ws/bot")
+    headers = {"Authorization": "Bearer " + session["token"]}
+    connection = client(url.hostname, url.port, timeout=2)
+    try:
+        for bot in identities:
+            connection.request("GET", base + "/bots/" + quote(bot, safe=""), headers=headers)
+            response = connection.getresponse()
+            if response.status != 200:
+                return False
+            data = json.loads(response.read(512 * 1024))
+            if data["bot_uuid"] != bot or data["dynamic_status"]["status"] != "active":
+                return False
+        return True
+    except (OSError, HTTPException, ValueError, KeyError, TypeError):
+        return False
+    finally:
+        connection.close()
+
+
 class Trial:
     def __init__(self):
         self.start = time.monotonic_ns()
         self.wall_start = time.time_ns()
         self.phase = "instructions"
-        self.report = {"operator": "unconfirmed", "help": "unknown", "complete": False,
+        self.report = {"format": 2, "operator": "unconfirmed", "help": "unknown", "complete": False,
                        "elapsed_ms": {}, "wall_elapsed_ms": {}}
 
     def mark(self, event):
@@ -101,6 +130,8 @@ class Trial:
             for i, gid in numbers.items():
                 notice(f"{i}  {gid}")
             group = ask("请输入要练习的空闲群编号，按 Ctrl-C 退出。", numbers)
+        self.manager = Path(env["BOT_DATA_DIR"]) / ".bcs/session.json"
+        self.identities = tuple(roster)
         return group
 
     def received(self, result):
@@ -114,6 +145,12 @@ class Trial:
         if not all(port_open(port) for port in self.ports):
             raise RuntimeError("换席后未能确认六个端口。请检查六席状态。")
         self.report["six_ports_restored"] = True
+        deadline = time.monotonic() + 25
+        while not roster_active(self.manager, self.identities):
+            if time.monotonic() >= deadline:
+                raise RuntimeError("端口已打开，但 BCS 未能确认原六席全部在线。请检查网关和主持登录状态。")
+            time.sleep(1)
+        self.report["six_active_restored"] = True
         self.mark("restored")
         self.phase = "reread"
 
@@ -246,6 +283,10 @@ def review(record):
     operator, help_used = record.get("operator"), record.get("help")
     if "six_ports_restored" in record and record["six_ports_restored"] is not True:
         raise ValueError("Missing post-restore port check")
+    # Earlier exports predate the BCS status probe.
+    if "format" in record or "six_active_restored" in record:
+        if record.get("format") != 2 or record.get("six_active_restored") is not True or record.get("six_ports_restored") is not True:
+            raise ValueError("Missing BCS registration after restoration")
     if operator == "automation" and help_used == "automated":
         label = "自动化"
     elif operator in ("first_self_report", "repeat") and help_used in ("none", "assisted", "unknown"):

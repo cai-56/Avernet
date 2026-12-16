@@ -9,7 +9,8 @@ import runpy
 
 HERE = Path(__file__).resolve().parent
 REFEREE = HERE.parents[1] / "referee/skills/undercover-game-referee/scripts/undercover.py"
-DECISIONS = {"vote_evidence", "forced_pk_vote", "fallback_pk_draw", "fallback_abstain"}
+BALLOT = runpy.run_path(str(HERE.parent / "ballot.py"))
+DECISIONS = BALLOT["DECISIONS"]
 
 
 VERSIONS = (
@@ -114,6 +115,9 @@ def sdk_turn(flow, seat, living, speakers, pk, parse, stats):
                 and (not pk or len(eligible) > 1),
                 "Wrong cited seat or forced PK attributed to a free choice")
         stats["pk_cited_votes"] += int(pk)
+    elif choice == "fallback_regular_draw":
+        require(not pk and target in eligible and "refs" not in sdk and "basis" not in sdk,
+                "Invalid or misattributed regular draw")
     elif choice == "fallback_abstain":
         require(not pk and original == "abstain", "PK abstention")
     else:
@@ -406,9 +410,12 @@ def public_ballots(series):
 
 def verify_citations(series, expected_digest):
     """Replay only the published evidence available before each ballot."""
-    engine = runpy.run_path(str(HERE.parent / "ballot.py"))
+    engine = BALLOT
     for table, flow, choices, prior in public_ballots(series):
         sdk = flow["sdk"]
+        if "fallback_regular_draw" in sdk["events"]:
+            pool = engine["regular_draw_pool"](engine["public_clues"](prior), choices)
+            require(sdk["ballot"] in {f"我投{s}号" for s in pool}, "Draw outside the public slate")
         if "vote_evidence" not in sdk["events"]:
             continue
         lead, *context = sdk["refs"]
@@ -454,7 +461,7 @@ def verify_vote_games(batches, earlier):
 
 def render_spectator(html, batches):
     """Refresh the offline viewer from checked public fields only."""
-    public_clues = runpy.run_path(str(HERE.parent / "ballot.py"))["public_clues"]
+    public_clues = BALLOT["public_clues"]
     games = []
     for series in batches:
         for table in reversed(series["tables"]):

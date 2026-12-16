@@ -11,7 +11,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from ballot import opening_clues, public_clues, resolve_ballot, sparse_turn
+from ballot import DECISIONS, opening_clues, public_clues, regular_draw_pool, resolve_ballot, sparse_turn
 from referee_nodes import adjudicate_text
 
 REFEREE = Path(__file__).resolve().parents[2] / "referee/skills/undercover-game-referee/scripts/undercover.py"
@@ -88,7 +88,6 @@ def assigned_turns(state, seat):
 
 
 def player_deliveries(log, session, seat, *, speech_run=None, only_run=None):
-    decisions = {"vote_evidence", "forced_pk_vote", "fallback_pk_draw", "fallback_abstain"}
     deliveries = {}
     with log.open(encoding="utf-8") as stream:
         for line in stream:
@@ -106,13 +105,13 @@ def player_deliveries(log, session, seat, *, speech_run=None, only_run=None):
                 prefix = f"smnode-{speech_run}-speak_{seat}-"
                 if row["node"] != f"speak_{seat}" or not str(row.get("run_id")).startswith(prefix):
                     continue
-            if row.get("event") in decisions | {"accepted", "final", "aborted", "error"}:
+            if row.get("event") in DECISIONS | {"accepted", "final", "aborted", "error"}:
                 deliveries.setdefault((row["run_id"], row["node"]), []).append(row)
     for (delivery, name), events in deliveries.items():
         match = re.fullmatch(r"smnode-(sm-[a-f0-9-]{36})-" + name + r"-([0-9]+)", delivery)
         names = [event["event"] for event in events]
         if (not match or names[0] != "accepted" or names[-1] != "final" or len(names) > 3
-                or (len(names) == 3 and names[1] not in decisions)):
+                or (len(names) == 3 and names[1] not in DECISIONS)):
             raise ValueError("Expected one accepted and one final event per SDK delivery")
         yield match[1], name, delivery, int(match[2]), events[1] if len(events) == 3 else None
 
@@ -129,6 +128,10 @@ def vote_source(action, game, choices, target, pk):
         raise ValueError("The SDK decision disagrees with the counted ballot")
     if kind in ("forced_pk_vote", "fallback_pk_draw") and (not pk or (kind == "forced_pk_vote") != (len(choices) == 1)):
         raise ValueError("The ballot type is inconsistent with the PK candidates")
+    if kind == "fallback_regular_draw":
+        pool = regular_draw_pool(public_clues(game.get("history")), choices)
+        if pk or target not in pool or "refs" in action or "basis" in action:
+            raise ValueError("The regular draw does not match the published slate")
     if kind != "vote_evidence":
         return {"decision": kind}
     clues = public_clues(game["history"])

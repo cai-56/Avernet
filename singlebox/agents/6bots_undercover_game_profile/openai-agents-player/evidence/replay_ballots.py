@@ -16,7 +16,7 @@ import time
 
 PLAYER_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PLAYER_DIR))
-from ballot import opening_clues, public_clues, resolve_ballot, unique_fields
+from ballot import DECISIONS, opening_clues, public_clues, resolve_ballot, unique_fields
 from player import AgentsPlayer, node_input, parse_task
 
 
@@ -119,13 +119,13 @@ async def evaluate(engine, text, model_api):
 
 
 def outcome(row):
-    """A lucky PK draw may match the target, but is not a cited decision."""
+    """A lucky draw may match the target, but is not a cited decision."""
     if "error" in row:
         return "error"
     if row.get("vote") == "我弃权":
         return "abstain"
     for event in row["events"]:
-        if event["event"] in ("vote_evidence", "fallback_pk_draw", "forced_pk_vote"):
+        if event["event"] in DECISIONS and "seat" in event:
             if row.get("vote") == f"我投{event['seat']}号":
                 return event["event"]
     return "uncited"

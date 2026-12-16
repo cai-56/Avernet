@@ -11,6 +11,7 @@ import time
 from typing import Protocol
 from uuid import uuid4
 
+from ballot import DECISIONS
 from player import GameTask, InvalidOutput, InvalidTask, parse_task, reserve_vote
 
 LOG = logging.getLogger(__name__)
@@ -346,7 +347,7 @@ class BotConnection:
             if run.outcome is not None:
                 return
             # Only the ballot actually written to the socket belongs in the delivery log.
-            if event in {"vote_evidence", "forced_pk_vote", "fallback_pk_draw", "fallback_abstain"}:
+            if event in DECISIONS:
                 remember(event, **fields)
             else:
                 run_audit(event, **fields)

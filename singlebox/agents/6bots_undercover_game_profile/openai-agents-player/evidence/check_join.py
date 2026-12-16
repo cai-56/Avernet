@@ -66,7 +66,9 @@ def receipt(session, run_id, bot, graph, nodes, log):
         raise ValueError("The stock referee rejected the ballot")
     if vote != canonical:
         raise ValueError("Expected a single canonical SDK ballot")
-    vote_source(decision, INPUT, (1, 2), target, False)
+    source = vote_source(decision, INPUT, (1, 2), target, False)
+    if source["decision"] == "fallback_regular_draw":
+        raise ValueError("The exercise ended in a draw without a model citation. Check the model and retry.")
     return {"run": run_id, "sdk_finals": 2, "speech_chars": len(speech), "speech_violations": 0, "vote": canonical}
 
 

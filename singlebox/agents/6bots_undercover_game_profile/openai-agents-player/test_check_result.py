@@ -149,6 +149,14 @@ class PublishedResultTest(unittest.TestCase):
 
 
 class PlayerReceiptTest(unittest.TestCase):
+    def test_regular_draw_cannot_be_logged_as_pk_or_a_citation(self):
+        action = dict(event="fallback_regular_draw", seat=2)
+        game = {"history": [{"speeches": {"2": "鞋柜旁。"}}]}
+        self.assertEqual(vote_source(action, game, (1, 2), 2, False), {"decision": action["event"]})
+        for record, pk in ((action, True), (dict(action, refs=["E1"]), False), (dict(action, seat=1), False)):
+            with self.assertRaises(ValueError):
+                vote_source(record, game, (1, 2), record["seat"], pk)
+
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)

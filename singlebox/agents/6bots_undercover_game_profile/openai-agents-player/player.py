@@ -13,8 +13,8 @@ import re
 import time
 from typing import TYPE_CHECKING
 
-from ballot import (Clue, ballot_instructions, first_turn_vote, opening_clues, public_clues, resolve_ballot,
-                    sparse_turn, speech_fingerprint)
+from ballot import (Clue, ballot_instructions, first_turn_vote, opening_clues, public_clues,
+                    regular_draw_pool, resolve_ballot, sparse_turn, speech_fingerprint)
 
 # The wire and rule tests use the same parser without installing a model client.
 if TYPE_CHECKING:
@@ -152,7 +152,8 @@ def check_eulogy_source(task: GameTask, reply: str, own_seat: int | None) -> Non
 def validate_output(task: GameTask, draft: str, own_word: str, own_seat: int | None = None) -> str:
     reply = draft.strip()
     if task.kind == "vote":
-        if reply == "我弃权" and task.allow_abstain:
+        if (reply == "我弃权" and task.allow_abstain and
+                (not task.choices or not public_clues(node_input(task).get("history")))):
             return reply
         vote = re.fullmatch(r"我投[ \t]*([1-9][0-9]*)[ \t]*号", reply)
         if not vote:
@@ -292,12 +293,13 @@ def speech_review(task: GameTask, line: str) -> SpeechReview | None:
 class ReserveVote:
     # None is an explicit abstention. PK always has an eligible target.
     seat: int | None
+    pk: bool = False
 
     def submit(self, audit: Callable[..., None], reason: str, **fields) -> str:
         if self.seat is None:
             audit("fallback_abstain", reason=reason, **fields)
             return "我弃权"
-        audit("fallback_pk_draw", reason=reason, seat=self.seat, **fields)
+        audit("fallback_pk_draw" if self.pk else "fallback_regular_draw", reason=reason, seat=self.seat, **fields)
         return f"我投{self.seat}号"
 
 
@@ -305,10 +307,13 @@ def reserve_vote(task: GameTask, session_id: str) -> ReserveVote | None:
     """A legal last resort, only for a ballot with enough current public context."""
     if task.kind != "vote" or (task.deadline is not None and task.deadline <= time.monotonic()):
         return None
-    if task.allow_abstain:
-        return ReserveVote(None)
     public = node_input(task)
     round_number, history = public.get("round"), public.get("history")
+    # Redelivery and changes to the order of the slate must not change a draw.
+    seed = f"{session_id}/{round_number}/{task.node}"
+    if task.allow_abstain:
+        seats = regular_draw_pool(public_clues(history), task.choices)
+        return ReserveVote(random.Random(seed).choice(seats) if seats else None)
     if (type(round_number) is not int or round_number < 1 or not isinstance(history, list) or not history
             or public.get("phase", "PK 投票") != "PK 投票"):
         return None
@@ -318,8 +323,7 @@ def reserve_vote(task: GameTask, session_id: str) -> ReserveVote | None:
     heard = {clue.seat for clue in latest.values() if clue.turn == f"{round_number}.pk"}
     if not seats or not heard.issuperset(seats) or len(seats) != len(task.choices):
         return None
-    # PK forbids abstention. A draw stays stable across redelivery and carries no claim of semantic evidence.
-    return ReserveVote(random.Random(f"{session_id}/{round_number}/{task.node}").choice(seats))
+    return ReserveVote(random.Random(seed).choice(seats), pk=True)
 
 
 def vote_request(task: GameTask) -> tuple[str, dict[str, Clue]]:
@@ -353,7 +357,7 @@ def vote_request(task: GameTask) -> tuple[str, dict[str, Clue]]:
             [{"seat": clue.seat, "turn": clue.turn, "text": clue.text} for clue in clues.values()],
             ensure_ascii=False,
         )
-    return prompt + "\n没有候选席位的可引发言，直接交「我投N号」或规则允许的「我弃权」。", {}
+    return prompt + "\n没有候选席位的可引发言，直接交合法的「我投N号」。", {}
 
 
 def without_chat_reasoning(agent: Agent) -> Agent:
@@ -456,6 +460,7 @@ class AgentsPlayer:
                 self.cards.popitem(last=False)
         own_seat, own_word = self.cards.get(session_id, (None, ""))
         if task.kind == "vote" and not task.choices:
+            audit("fallback_abstain", reason="no_candidates")
             return "我弃权"
 
         prompt, clues = vote_request(task) if task.kind == "vote" else (task.text, {})
@@ -463,6 +468,7 @@ class AgentsPlayer:
             prompt += f"\n这一句会直接给同桌看。用一个具体场景让别人猜，避开牌词里的每一个字，不超过 {min(18, task.max_chars)} 字。"
             prompt += "只写正文，不加引号、标签或解释。"
         if task.kind == "vote" and not prompt:
+            audit("fallback_abstain", reason="no_descriptions")
             return "我弃权"
         if task.kind == "eulogy":
             prompt += "\n点名一位其他玩家，用「」引用该座位公开说过的连续几个字。"
@@ -480,7 +486,7 @@ class AgentsPlayer:
         if task.kind == "vote" and self.direct_votes:
             agent = without_chat_reasoning(agent)
         short_refs: dict[str, str] = {}
-        attempt_limit = 3 if pk_vote else 2
+        attempt_limit = 3 if pk_vote or (clues and task.deadline is not None) else 2
         longest_request = 0.0
         for attempt in range(1, attempt_limit + 1):
             started = time.monotonic()
@@ -550,7 +556,7 @@ class AgentsPlayer:
                 return reply
             except InvalidOutput as error:
                 audit("draft_rejected", reason=str(error), attempt=attempt)
-                skip_retry = (attempt == 2 and pk_vote and (task.deadline is None or
+                skip_retry = (attempt == 2 and attempt_limit == 3 and (task.deadline is None or
                               task.deadline - time.monotonic() <= max(1.0, longest_request)))
                 if skip_retry:
                     audit("retry_skipped", reason="insufficient_run_budget", attempt=3)
@@ -561,13 +567,13 @@ class AgentsPlayer:
                         audit("fallback_eulogy", reason=str(error), attempt=attempt)
                         return quote
                     raise
-                if attempt == 2 and pk_vote and clues and (self.spark_chat or str(error) == "vote_evidence_ranking"):
+                if attempt == 2 and clues and (not pk_vote or self.spark_chat or str(error) == "vote_evidence_ranking"):
                     latest = {clue.seat: (ref, clue.text) for ref, clue in clues.items() if clue.seat in task.choices}
                     short_refs = dict(latest.values())
                     agent = without_chat_reasoning(self.speaker) if self.direct_votes else self.speaker
                     prompt = (f"你的词是【{task.word or own_word}】。选择与它最不相符的一条候选发言。"
                               "只回复一个引文编号，须与表中编号完全一致。\n" + json.dumps(short_refs, ensure_ascii=False))
-                    audit("pk_reference_retry", attempt=3)
+                    audit("pk_reference_retry" if pk_vote else "regular_reference_retry", attempt=3)
                     continue
                 shape = "按指定的 JSON 格式重交选票和引文编号。" if clues else "重新只交合规的一句。"
                 if str(error) == "vote_evidence_repeat":

@@ -46,6 +46,7 @@ class FirstUseTests(unittest.TestCase):
         participants.insert(0, {"actor_kind": "human", "bot_uuid": "user", "role": "worker"})
         self.group = {"group_id": "private-group", "coordinator_bot": "undercover-referee", "participants": participants}
         self.groups = [self.group]
+        self.active = True
 
     def invoke(self, responses, *, tty=True, reread=None, restart=True, port=True, restored=True,
                fail_at=None):
@@ -77,10 +78,11 @@ class FirstUseTests(unittest.TestCase):
               patch.object(practice_join, "table_model_settings", return_value={}),
               patch.object(practice_join, "open_practice_session", return_value="private-group:practice") as create,
               patch.object(practice_join, "port_open", side_effect=[port] * 6 + [True, False, True] + [restored] * 6),
+              patch.object(first_use, "roster_active", return_value=self.active) as online,
               patch.object(practice_join, "connected_worker"),
               patch.object(practice_join.subprocess, "run", side_effect=command),
               patch.object(practice_join.subprocess, "check_output", side_effect=check)):
-            self.create_session = create
+            self.create_session, self.online = create, online
             first_use.guided(practice_join.practice, self.runtime, "bcs-cli")
             self.assertEqual(create.call_args.args[1], "private-group")
 
@@ -103,6 +105,37 @@ class FirstUseTests(unittest.TestCase):
         self.assertNotIn("incomplete", self.log.getvalue())
         self.assertNotIn("wrong", self.log.getvalue())
         self.assertTrue(self.saved()["six_ports_restored"])
+        self.assertTrue(self.saved()["six_active_restored"])
+        self.assertEqual(set(self.online.call_args.args[1]), {b["bot_uuid"] for b in self.group["participants"][1:]})
+
+    def test_open_ports_do_not_prove_registration(self):
+        self.active = False
+        with (patch.object(first_use.time, "monotonic", side_effect=[0, 31]),
+              self.assertRaisesRegex(RuntimeError, "BCS")):
+            self.invoke("private-group\n", tty=False)
+        record = self.saved()
+        self.assertEqual(record["incomplete_at"], "restore")
+        self.assertNotIn("six_active_restored", record)
+        self.assertNotIn("reread", self.actions)
+
+    def test_bcs_status_requires_the_original_uuid_and_dynamic_status(self):
+        path = self.root / "session.json"
+        path.write_text(json.dumps({"bcs_url": "ws://127.0.0.1:21000/demo/ws/bot", "token": "private"}))
+        with patch.object(first_use, "HTTPConnection") as client:
+            conn = client.return_value
+            response = conn.getresponse.return_value
+            for code, identity, status, expected in ((200, "bot:a", "active", True), (200, "other", "active", False),
+                                                     (200, "bot:a", "idle", False), (302, "bot:a", "active", False)):
+                response.status = code
+                response.read.return_value = json.dumps(dict(bot_uuid=identity, status="active",
+                                                             dynamic_status=dict(status=status))).encode()
+                self.assertIs(first_use.roster_active(path, ["bot:a"]), expected)
+                self.assertEqual(conn.request.call_args.args[:2], ("GET", "/demo/bots/bot%3Aa"))
+            self.assertEqual(conn.request.call_count, 4)
+            self.assertEqual(conn.close.call_count, 4)
+        path.write_text(json.dumps({"bcs_url": "ws://external.invalid/ws/bot", "token": "private"}))
+        with self.assertRaisesRegex(ValueError, "BCS"):
+            first_use.roster_active(path, ["bot:a"])
 
     def test_group_with_driver_bot_key(self):
         self.group["driver_bot"] = self.group.pop("coordinator_bot")
@@ -210,6 +243,10 @@ class FirstUseTests(unittest.TestCase):
         report = self.saved()
         with self.assertRaises(ValueError):
             first_use.review(dict(report, six_ports_restored=False))
+        with self.assertRaises(ValueError):
+            first_use.review(dict(report, six_active_restored=False))
+        with self.assertRaises(ValueError):
+            first_use.review({k: v for k, v in report.items() if k != "six_active_restored"})
         with self.assertRaises(ValueError):
             first_use.review(dict(report, local_attempt=2))
         report["elapsed_ms"] = dict.fromkeys(report["elapsed_ms"], 0)
